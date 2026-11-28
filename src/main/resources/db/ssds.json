@@ -1,0 +1,40 @@
+{
+  "protocols": {
+    "NVME_PCIE5_X4": { "label": "NVMe PCIe 5.0 x4", "minReadMb": 8500, "typicalReadMb": 12000, "minWriteMb": 7000, "typicalWriteMb": 10000 },
+    "NVME_PCIE4_X4": { "label": "NVMe PCIe 4.0 x4", "minReadMb": 3200, "typicalReadMb": 5000, "minWriteMb": 2200, "typicalWriteMb": 4000 },
+    "NVME_PCIE3_X4": { "label": "NVMe PCIe 3.0 x4", "minReadMb": 1700, "typicalReadMb": 3000, "minWriteMb": 1000, "typicalWriteMb": 2200 },
+    "NVME_PCIE3_X2": { "label": "NVMe PCIe 3.0 x2", "minReadMb": 1100, "typicalReadMb": 1600, "minWriteMb": 700, "typicalWriteMb": 1200 },
+    "SATA3": { "label": "SATA III 6Gbps", "minReadMb": 380, "typicalReadMb": 540, "minWriteMb": 300, "typicalWriteMb": 500 },
+    "HDD_SATA": { "label": "HDD Cơ (SATA)", "minReadMb": 70, "typicalReadMb": 140, "minWriteMb": 60, "typicalWriteMb": 130 },
+    "USB3": { "label": "USB 3.x", "minReadMb": 90, "typicalReadMb": 400, "minWriteMb": 45, "typicalWriteMb": 300 }
+  },
+  "models": [
+    { "pattern": "990 PRO", "brand": "Samsung", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 7450, "ratedWriteMb": 6900, "capacitiesGb": [1000, 2000, 4000] },
+    { "pattern": "980 PRO", "brand": "Samsung", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 7000, "ratedWriteMb": 5100, "capacitiesGb": [250, 500, 1000, 2000] },
+    { "pattern": "PM9A1", "brand": "Samsung", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 7000, "ratedWriteMb": 5100, "capacitiesGb": [256, 512, 1024, 2048] },
+    { "pattern": "980", "brand": "Samsung", "protocol": "NVME_PCIE3_X4", "ratedReadMb": 3500, "ratedWriteMb": 3000, "capacitiesGb": [250, 500, 1000] },
+    { "pattern": "970 EVO", "brand": "Samsung", "protocol": "NVME_PCIE3_X4", "ratedReadMb": 3500, "ratedWriteMb": 3200, "capacitiesGb": [250, 500, 1000, 2000] },
+    { "pattern": "PM981", "brand": "Samsung", "protocol": "NVME_PCIE3_X4", "ratedReadMb": 3200, "ratedWriteMb": 2400, "capacitiesGb": [256, 512, 1024] },
+    { "pattern": "PM991", "brand": "Samsung", "protocol": "NVME_PCIE3_X4", "ratedReadMb": 2200, "ratedWriteMb": 1350, "capacitiesGb": [256, 512, 1024] },
+    { "pattern": "PM9B1", "brand": "Samsung", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 3500, "ratedWriteMb": 2500, "capacitiesGb": [256, 512, 1024] },
+    { "pattern": "870 EVO", "brand": "Samsung", "protocol": "SATA3", "ratedReadMb": 560, "ratedWriteMb": 530, "capacitiesGb": [250, 500, 1000, 2000, 4000] },
+    { "pattern": "SN850X", "brand": "WD Black", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 7300, "ratedWriteMb": 6600, "capacitiesGb": [1000, 2000, 4000] },
+    { "pattern": "SN770", "brand": "WD Black", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 5150, "ratedWriteMb": 4900, "capacitiesGb": [250, 500, 1000, 2000] },
+    { "pattern": "SN580", "brand": "WD Blue", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 4150, "ratedWriteMb": 4150, "capacitiesGb": [250, 500, 1000, 2000] },
+    { "pattern": "SN570", "brand": "WD Blue", "protocol": "NVME_PCIE3_X4", "ratedReadMb": 3500, "ratedWriteMb": 3000, "capacitiesGb": [250, 500, 1000, 2000] },
+    { "pattern": "SN740", "brand": "WD OEM", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 5150, "ratedWriteMb": 4900, "capacitiesGb": [256, 512, 1024, 2048] },
+    { "pattern": "KC3000", "brand": "Kingston", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 7000, "ratedWriteMb": 6000, "capacitiesGb": [512, 1024, 2048, 4096] },
+    { "pattern": "NV2", "brand": "Kingston", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 3500, "ratedWriteMb": 2100, "capacitiesGb": [250, 500, 1000, 2000, 4000] },
+    { "pattern": "NV3", "brand": "Kingston", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 6000, "ratedWriteMb": 5000, "capacitiesGb": [500, 1000, 2000, 4000] },
+    { "pattern": "SA400", "brand": "Kingston", "protocol": "SATA3", "ratedReadMb": 500, "ratedWriteMb": 450, "capacitiesGb": [120, 240, 480, 960] },
+    { "pattern": "P3 PLUS", "brand": "Crucial", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 5000, "ratedWriteMb": 4200, "capacitiesGb": [500, 1000, 2000, 4000] },
+    { "pattern": "P3", "brand": "Crucial", "protocol": "NVME_PCIE3_X4", "ratedReadMb": 3500, "ratedWriteMb": 3000, "capacitiesGb": [500, 1000, 2000, 4000] },
+    { "pattern": "MX500", "brand": "Crucial", "protocol": "SATA3", "ratedReadMb": 560, "ratedWriteMb": 510, "capacitiesGb": [250, 500, 1000, 2000, 4000] },
+    { "pattern": "BC711", "brand": "SK Hynix", "protocol": "NVME_PCIE3_X4", "ratedReadMb": 3500, "ratedWriteMb": 2200, "capacitiesGb": [256, 512, 1024] },
+    { "pattern": "PC801", "brand": "SK Hynix", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 7000, "ratedWriteMb": 6500, "capacitiesGb": [256, 512, 1024, 2048] },
+    { "pattern": "NM790", "brand": "Lexar", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 7400, "ratedWriteMb": 6500, "capacitiesGb": [512, 1024, 2048, 4096] },
+    { "pattern": "NM620", "brand": "Lexar", "protocol": "NVME_PCIE3_X4", "ratedReadMb": 3300, "ratedWriteMb": 2400, "capacitiesGb": [256, 512, 1024, 2048] },
+    { "pattern": "MICRON 2400", "brand": "Micron", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 4500, "ratedWriteMb": 3600, "capacitiesGb": [512, 1024, 2048] },
+    { "pattern": "MICRON 2450", "brand": "Micron", "protocol": "NVME_PCIE4_X4", "ratedReadMb": 3600, "ratedWriteMb": 3000, "capacitiesGb": [256, 512, 1024] }
+  ]
+}

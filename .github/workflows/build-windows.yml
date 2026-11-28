@@ -1,0 +1,140 @@
+name: Build Portable Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Setup .NET SDK (for net48 HardwareSensorHelper)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build and test Java application
+        run: mvn -B clean test package
+
+      - name: Prepare dist directory and custom JRE via jlink
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\app, dist\tools\sensor-helper, release | Out-Null
+          Copy-Item target\laptop-checker.jar dist\app\laptop-checker.jar -Force
+
+          $modules = "java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.scripting,java.sql,java.xml,jdk.charsets,jdk.crypto.ec,jdk.unsupported"
+          & jlink `
+            --add-modules $modules `
+            --strip-debug `
+            --no-header-files `
+            --no-man-pages `
+            --compress=zip-6 `
+            --output dist\runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build HardwareSensorHelper (.NET Framework 4.8 + LibreHardwareMonitorLib)
+        shell: pwsh
+        run: |
+          dotnet build native\sensor-helper\HardwareSensorHelper.csproj -c Release -p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $outDir = "native\sensor-helper\bin\x64\Release\net48"
+          if (-not (Test-Path $outDir)) {
+            $outDir = "native\sensor-helper\bin\Release\net48"
+          }
+          Copy-Item "$outDir\*.exe" dist\tools\sensor-helper\ -Force
+          Copy-Item "$outDir\*.dll" dist\tools\sensor-helper\ -Force
+          if (Test-Path "$outDir\*.config") {
+            Copy-Item "$outDir\*.config" dist\tools\sensor-helper\ -Force
+          }
+
+      - name: Build native C++ GPU Stress and Camera helpers (MSVC static CRT)
+        shell: cmd
+        run: |
+          cl.exe /nologo /O2 /EHsc /MT /std:c++17 /Fe:dist\tools\GpuStressHelper.exe native\gpu-stress\GpuStressHelper.cpp /link d3d11.lib dxgi.lib d3dcompiler.lib user32.lib
+          if errorlevel 1 exit /b 1
+          cl.exe /nologo /O2 /EHsc /MT /std:c++17 /Fe:dist\tools\CameraHelper.exe native\camera-helper\CameraHelper.cpp /link mfplat.lib mf.lib mfreadwrite.lib mfuuid.lib ole32.lib gdiplus.lib crypt32.lib
+          if errorlevel 1 exit /b 1
+
+      - name: Fetch official smartctl.exe from smartmontools
+        shell: pwsh
+        run: |
+          $url = "https://github.com/smartmontools/smartmontools/releases/download/RELEASE_7_5/smartmontools-7.5.win32-setup.exe"
+          Invoke-WebRequest -Uri $url -OutFile smartmontools-setup.exe
+          & 7z e smartmontools-setup.exe -o"dist\tools" bin\smartctl.exe bin\drivedb.h -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item smartmontools-setup.exe -Force
+
+      - name: Build single-file portable LaptopChecker.exe bootstrapper
+        shell: pwsh
+        run: |
+          Push-Location native\bootstrapper
+          & rc.exe /nologo /fo bootstrapper.res resource.rc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cl.exe /nologo /O2 /EHsc /MT /std:c++17 /DUNICODE /D_UNICODE /Fe:..\..\release\Bootstrapper.exe Bootstrapper.cpp bootstrapper.res /link user32.lib gdi32.lib /SUBSYSTEM:WINDOWS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+          Push-Location dist
+          & 7z a -tzip -mx=5 ..\payload.zip *
+          Pop-Location
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $outExe = "release\LaptopChecker-Portable-x64.exe"
+          $bootBytes = [System.IO.File]::ReadAllBytes("release\Bootstrapper.exe")
+          $zipFile = Get-Item "payload.zip"
+          [uint64]$zipSize = $zipFile.Length
+          $sizeBytes = [System.BitConverter]::GetBytes($zipSize)
+          $magicBytes = [System.Text.Encoding]::ASCII.GetBytes("LCHKZIP1")
+
+          $fs = [System.IO.File]::Create($outExe)
+          try {
+            $fs.Write($bootBytes, 0, $bootBytes.Length)
+            $zipStream = [System.IO.File]::OpenRead($zipFile.FullName)
+            try {
+              $zipStream.CopyTo($fs)
+            } finally {
+              $zipStream.Dispose()
+            }
+            $fs.Write($sizeBytes, 0, $sizeBytes.Length)
+            $fs.Write($magicBytes, 0, $magicBytes.Length)
+          } finally {
+            $fs.Dispose()
+          }
+
+          Remove-Item release\Bootstrapper.exe, payload.zip -Force
+          Get-Item $outExe | Select-Object Name, Length
+
+      - name: Upload portable .exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaptopChecker-Portable-x64
+          path: release/LaptopChecker-Portable-x64.exe
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/LaptopChecker-Portable-x64.exe

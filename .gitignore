@@ -1,0 +1,13 @@
+target/
+dist/
+release/
+*.res
+*.obj
+*.exe
+*.zip
+native/sensor-helper/bin/
+native/sensor-helper/obj/
+.idea/
+*.iml
+.vscode/
+.DS_Store
