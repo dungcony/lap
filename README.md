@@ -10,6 +10,7 @@
 5. **Màn hình**: Đọc thông số panel EDID/DisplayMode + trình test toàn màn hình (`Đỏ`, `Xanh lá`, `Xanh dương`, `Đen` hở sáng, `Trắng` ám màu, `Xám 50%` burn-in, `Gradient`, `Lưới kẻ`) và bảng tick Đạt/Lỗi.
 6. **Ngoại vi**: Kiểm tra Device Manager/Driver/Wi-Fi + test tương tác: sơ đồ bàn phím trực quan, touchpad/chuột, loa trái/phải/stereo, thu âm & nghe lại mic với VU meter, live preview webcam (`Media Foundation`), và theo dõi cắm/rút cổng USB (**Plug & Detect**).
 7. **Giấy tờ & Khóa máy**: Đọc Serial/SKU/Model, tự động copy Serial & mở trang tra cứu bảo hành/cấu hình gốc chính hãng; kiểm tra khóa **MDM/Intune**, **Windows Autopilot**, **Azure AD/Domain Join**, **Computrace/Absolute**, **BitLocker**, và **BIOS Password** (WMI Dell/Lenovo/HP hoặc hướng dẫn check tay).
+8. **Driver (Kiểm tra & Cài đặt)**: Quét toàn bộ thiết bị PnP & chữ ký driver để phát hiện thiết bị thiếu driver (`Code 28`), driver lỗi (`Code 43/10/52...`), driver mặc định sai chuẩn (`Microsoft Basic Display Adapter`, PS/2 chuột cơ bản, HDAudio mặc định), giải mã `Hardware ID`; hỗ trợ cài đặt 3 lớp qua **Windows Update API**, tải & cài gói `.cab` từ **Microsoft Update Catalog**, cài từ thư mục `.inf` trên USB (`pnputil`) hoặc mở trang tải chính hãng.
 
 ## Cấu trúc mã nguồn
 - `src/main/java/com/laptopchecker/`: Mã nguồn Java (UI FlatLaf, Services, SpecDatabase, Models).

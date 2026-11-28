@@ -29,6 +29,7 @@ public final class MainFrame extends JFrame {
     private final DisplayTab displayTab = new DisplayTab();
     private final PeripheralsTab peripheralsTab = new PeripheralsTab();
     private final PaperworkAndLockTab paperworkTab = new PaperworkAndLockTab();
+    private final DriverTab driverTab = new DriverTab();
     private final OverviewTab overviewTab;
 
     public MainFrame() {
@@ -52,6 +53,7 @@ public final class MainFrame extends JFrame {
         tabs.addTab("5. Màn hình", displayTab);
         tabs.addTab("6. Ngoại vi", peripheralsTab);
         tabs.addTab("7. Giấy tờ & Khóa máy", paperworkTab);
+        tabs.addTab("8. Driver (Kiểm tra & Cài)", driverTab);
 
         tabs.addChangeListener(e -> {
             boolean periActive = tabs.getSelectedComponent() == peripheralsTab;
@@ -118,5 +120,6 @@ public final class MainFrame extends JFrame {
 
         stressTab.updateCachedSystemBundle(bundle);
         paperworkTab.updateCachedOverview(ov);
+        driverTab.updateCachedOverview(ov);
     }
 }
