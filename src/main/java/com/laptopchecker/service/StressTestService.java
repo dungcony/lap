@@ -35,6 +35,19 @@ public final class StressTestService {
             AtomicBoolean cancelled,
             Consumer<StressModels.StressSample> onSample
     ) {
+        return runStressTest(target, durationSec, thermalCutoffC, cpuInfo, gpus, false, cancelled, onSample);
+    }
+
+    public StressModels.StressSummary runStressTest(
+            StressModels.StressTarget target,
+            int durationSec,
+            double thermalCutoffC,
+            CpuInfo cpuInfo,
+            List<GpuInfo> gpus,
+            boolean isLaptop,
+            AtomicBoolean cancelled,
+            Consumer<StressModels.StressSample> onSample
+    ) {
         AtomicBoolean running = new AtomicBoolean(true);
         AtomicReference<SensorSnapshot> latestSnapshot = new AtomicReference<>();
         List<StressModels.StressSample> samples = new CopyOnWriteArrayList<>();
@@ -190,7 +203,7 @@ public final class StressTestService {
 
         List<StressModels.StressSample> sampleList = Collections.unmodifiableList(new ArrayList<>(samples));
         StressModels.MiningRiskAssessment miningRisk = analysisService.assessMiningRisk(gpus, sampleList);
-        StressModels.PsuAssessment psuAssessment = analysisService.assessPsu(cpuInfo, gpus, sampleList);
+        StressModels.PsuAssessment psuAssessment = analysisService.assessPsu(cpuInfo, gpus, sampleList, isLaptop);
 
         return new StressModels.StressSummary(
                 abortedForSafety,

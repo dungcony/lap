@@ -179,6 +179,11 @@ public final class StressAndMiningTab extends JPanel {
             boolean isLaptop = cachedBundle != null && cachedBundle.overview() != null
                     && cachedBundle.overview().deviceType() == com.laptopchecker.model.SystemOverview.DeviceType.LAPTOP;
             StringBuilder sb = new StringBuilder();
+            if (snap != null && snap.warnings() != null && !snap.warnings().isEmpty()) {
+                for (String w : snap.warnings()) {
+                    sb.append("[THÔNG TIN] Cảm biến: ").append(w).append("\n\n");
+                }
+            }
             analysisService.analyzeGpuFakeAndSpecs(gpus, isLaptop).forEach(f ->
                     sb.append("[").append(f.severity().labelVi()).append("] ")
                             .append(f.title()).append("\n  ").append(f.detail()).append("\n\n"));
@@ -217,6 +222,8 @@ public final class StressAndMiningTab extends JPanel {
                 }
                 CpuInfo cpu = bundle.cpu();
                 List<GpuInfo> gpus = bundle.gpus();
+                boolean isLaptop = bundle.overview() != null
+                        && bundle.overview().deviceType() == com.laptopchecker.model.SystemOverview.DeviceType.LAPTOP;
 
                 return stressService.runStressTest(
                         target,
@@ -224,6 +231,7 @@ public final class StressAndMiningTab extends JPanel {
                         cutoff,
                         cpu,
                         gpus,
+                        isLaptop,
                         cancelled,
                         sample -> SwingUtilities.invokeLater(() -> {
                             chartPanel.addSample(sample);

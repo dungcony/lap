@@ -67,7 +67,9 @@ class EdidAndSecurityParserTest {
         assertEquals(DiagnosticSeverity.FAIL, dsLocked.severity());
 
         LockAndPaperworkInfo.LockItem mdmClean = SecurityAndPaperworkService.parseMdmEnrollmentsJson(
-                "[{\"ProviderID\":\"LocalOnly\",\"UPN\":\"\",\"DiscoveryUrl\":\"\"}]", notes);
+                "[{\"ProviderID\":\"LocalOnly\",\"UPN\":\"\",\"DiscoveryUrl\":\"\"},"
+                        + "{\"ProviderID\":\"Deploy Authority\",\"UPN\":\"\",\"DiscoveryUrl\":\"\"},"
+                        + "{\"ProviderID\":\"Cloud Authority: Local Authority\",\"UPN\":\"\",\"DiscoveryUrl\":\"\"}]", notes);
         assertEquals(DiagnosticSeverity.PASS, mdmClean.severity());
 
         LockAndPaperworkInfo.LockItem mdmIntune = SecurityAndPaperworkService.parseMdmEnrollmentsJson(
@@ -81,6 +83,20 @@ class EdidAndSecurityParserTest {
         LockAndPaperworkInfo.LockItem blOn = SecurityAndPaperworkService.parseBitLockerOutput(
                 "Volume C:\n    Protection Status:    Protection On\n    Lock Status:          Unlocked\n", notes);
         assertEquals(DiagnosticSeverity.WARN, blOn.severity());
+
+        LockAndPaperworkInfo.LockItem blHome = SecurityAndPaperworkService.parseBitLockerFallbackJson(
+                "{\"os\":\"Microsoft Windows 11 Home Single Language\",\"volumes\":[]}", "", notes);
+        assertEquals(DiagnosticSeverity.INFO, blHome.severity());
+
+        LockAndPaperworkInfo.LockItem blWmiPass = SecurityAndPaperworkService.parseBitLockerFallbackJson(
+                "{\"os\":\"Microsoft Windows 11 Pro\",\"volumes\":[{\"DriveLetter\":\"C:\",\"ProtectionStatus\":0,\"LockStatus\":0}]}",
+                "", notes);
+        assertEquals(DiagnosticSeverity.PASS, blWmiPass.severity());
+
+        LockAndPaperworkInfo.LockItem blWmiLocked = SecurityAndPaperworkService.parseBitLockerFallbackJson(
+                "{\"os\":\"Microsoft Windows 11 Pro\",\"volumes\":[{\"DriveLetter\":\"D:\",\"ProtectionStatus\":1,\"LockStatus\":1}]}",
+                "", notes);
+        assertEquals(DiagnosticSeverity.FAIL, blWmiLocked.severity());
     }
 
     @Test

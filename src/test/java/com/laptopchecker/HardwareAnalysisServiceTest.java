@@ -111,5 +111,13 @@ class HardwareAnalysisServiceTest {
         StressModels.PsuAssessment psu = service.assessPsu(cpu, List.of(rx580), samples);
         assertEquals(DiagnosticSeverity.FAIL, psu.severity());
         assertTrue(psu.recommendedPsuWatts() >= 650);
+
+        CpuInfo laptopCpu = new CpuInfo("Intel(R) Core(TM) i3-1005G1 CPU @ 1.20GHz", "Intel", "", 2, 4, 1200, 3400);
+        GpuInfo laptopIgpu = new GpuInfo("Intel(R) UHD Graphics", "8086", "8A56", "", 1024, "30.0", "", "", false);
+        StressModels.PsuAssessment laptopPsu = service.assessPsu(laptopCpu, List.of(laptopIgpu), List.of(), true);
+        assertEquals(DiagnosticSeverity.INFO, laptopPsu.severity());
+        assertTrue(laptopPsu.recommendedPsuWatts() <= 135);
+        assertFalse(laptopPsu.summary().contains("450W"));
+        assertTrue(laptopPsu.summary().contains("Laptop"));
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -84,19 +85,21 @@ namespace HardwareSensorHelper
             var visitor = new UpdateVisitor();
             var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
             var wmiGpuMap = LoadWmiGpuMetadata();
+            var fallbackTelemetry = new FallbackCpuTelemetry();
 
-            // Prime sensors once so delta/rate sensors initialize before first reading.
+            // Prime sensors and performance counters so delta/rate values initialize before first reading.
             computer.Accept(visitor);
+            Thread.Sleep(250);
             if (streamMode)
             {
-                Thread.Sleep(250);
                 computer.Accept(visitor);
             }
 
             if (!streamMode)
             {
-                var snapshot = BuildSnapshot(computer, wmiGpuMap, warnings);
+                var snapshot = BuildSnapshot(computer, wmiGpuMap, warnings, fallbackTelemetry);
                 Console.WriteLine(serializer.Serialize(snapshot));
+                fallbackTelemetry.Dispose();
                 SafeClose(computer);
                 return 0;
             }
@@ -120,12 +123,13 @@ namespace HardwareSensorHelper
             while (!cts.IsCancellationRequested)
             {
                 computer.Accept(visitor);
-                var snapshot = BuildSnapshot(computer, wmiGpuMap, warnings);
+                var snapshot = BuildSnapshot(computer, wmiGpuMap, warnings, fallbackTelemetry);
                 Console.WriteLine(serializer.Serialize(snapshot));
                 Console.Out.Flush();
                 Thread.Sleep(intervalMs);
             }
 
+            fallbackTelemetry.Dispose();
             SafeClose(computer);
             return 0;
         }
@@ -144,7 +148,8 @@ namespace HardwareSensorHelper
         private static Dictionary<string, object> BuildSnapshot(
             Computer computer,
             List<Dictionary<string, string>> wmiGpuList,
-            List<string> baseWarnings)
+            List<string> baseWarnings,
+            FallbackCpuTelemetry fallbackTelemetry)
         {
             var localWarnings = new List<string>(baseWarnings);
             var cpuObj = new Dictionary<string, object>();
@@ -177,10 +182,12 @@ namespace HardwareSensorHelper
                 }
             }
 
+            fallbackTelemetry.ApplyFallbacks(cpuObj, localWarnings);
+
             if (cpuObj.Count > 0 && !cpuObj.ContainsKey("packageTempC") &&
                 (!cpuObj.ContainsKey("coreTemps") || ((List<double>)cpuObj["coreTemps"]).Count == 0))
             {
-                localWarnings.Add("Không đọc được cảm biến nhiệt độ nhân CPU (có thể driver kernel bị chặn bởi Windows Defender/VBS hoặc chưa hỗ trợ chipset).");
+                localWarnings.Add("Không đọc được cảm biến nhiệt độ nhân CPU (WinRing0 bị Windows Defender/VBS chặn và máy không lộ ACPI ThermalZone).");
             }
 
             mbObj["fansRpm"] = mbFans;
@@ -577,6 +584,173 @@ namespace HardwareSensorHelper
                 }
             }
             return null;
+        }
+    }
+
+    internal sealed class FallbackCpuTelemetry : IDisposable
+    {
+        private readonly double _nominalClockMhz;
+        private readonly PerformanceCounter _perfCounter;
+        private readonly PerformanceCounter _utilCounter;
+
+        public FallbackCpuTelemetry()
+        {
+            _nominalClockMhz = ReadNominalClockMhz();
+            _perfCounter = InitCounter("Processor Information", "% Processor Performance", "_Total");
+            _utilCounter = InitCounter("Processor Information", "% Processor Utility", "_Total")
+                ?? InitCounter("Processor Information", "% Processor Time", "_Total");
+        }
+
+        public void ApplyFallbacks(Dictionary<string, object> cpuObj, List<string> warnings)
+        {
+            if (!cpuObj.ContainsKey("packageTempC") &&
+                (!cpuObj.ContainsKey("coreTemps") || ((List<double>)cpuObj["coreTemps"]).Count == 0))
+            {
+                double? acpiTemp = ReadAcpiOrThermalZoneTempC();
+                if (acpiTemp.HasValue)
+                {
+                    cpuObj["packageTempC"] = Math.Round(acpiTemp.Value, 1);
+                    warnings.Add("Driver cảm biến lõi CPU (WinRing0) bị Windows chặn; đang dùng cảm biến nhiệt ACPI/WMI hệ thống.");
+                }
+            }
+
+            if (!cpuObj.ContainsKey("avgClockMhz"))
+            {
+                double? clockMhz = ReadFallbackClockMhz();
+                if (clockMhz.HasValue)
+                {
+                    cpuObj["avgClockMhz"] = clockMhz.Value;
+                    if (!cpuObj.ContainsKey("maxClockMhz"))
+                    {
+                        cpuObj["maxClockMhz"] = clockMhz.Value;
+                    }
+                }
+            }
+
+            if (!cpuObj.ContainsKey("loadPct") && _utilCounter != null)
+            {
+                try
+                {
+                    double load = Math.Max(0.0, Math.Min(100.0, _utilCounter.NextValue()));
+                    cpuObj["loadPct"] = Math.Round(load, 1);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private double? ReadFallbackClockMhz()
+        {
+            if (_perfCounter != null && _nominalClockMhz > 0)
+            {
+                try
+                {
+                    float pct = _perfCounter.NextValue();
+                    if (pct > 1.0f && pct < 600.0f)
+                    {
+                        return Math.Round(_nominalClockMhz * pct / 100.0, 1);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            try
+            {
+                using var searcher = new ManagementObjectSearcher("SELECT CurrentClockSpeed FROM Win32_Processor");
+                foreach (ManagementObject obj in searcher.Get())
+                {
+                    if (obj["CurrentClockSpeed"] != null)
+                    {
+                        double spd = Convert.ToDouble(obj["CurrentClockSpeed"], CultureInfo.InvariantCulture);
+                        if (spd > 0) return Math.Round(spd, 1);
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
+        private static double? ReadAcpiOrThermalZoneTempC()
+        {
+            double? maxTemp = QueryThermalNamespace(
+                @"root\wmi",
+                "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature",
+                "CurrentTemperature",
+                true);
+            if (maxTemp.HasValue) return maxTemp;
+
+            return QueryThermalNamespace(
+                @"root\cimv2",
+                "SELECT Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation",
+                "Temperature",
+                false);
+        }
+
+        private static double? QueryThermalNamespace(string ns, string query, string field, bool tenthsOfKelvin)
+        {
+            double? best = null;
+            try
+            {
+                using var searcher = new ManagementObjectSearcher(ns, query);
+                foreach (ManagementObject obj in searcher.Get())
+                {
+                    if (obj[field] == null) continue;
+                    double raw = Convert.ToDouble(obj[field], CultureInfo.InvariantCulture);
+                    double c = tenthsOfKelvin || raw > 2000.0 ? (raw / 10.0) - 273.15 : raw - 273.15;
+                    if (c >= 10.0 && c <= 120.0)
+                    {
+                        if (!best.HasValue || c > best.Value) best = c;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return best;
+        }
+
+        private static double ReadNominalClockMhz()
+        {
+            try
+            {
+                using var searcher = new ManagementObjectSearcher("SELECT MaxClockSpeed, CurrentClockSpeed FROM Win32_Processor");
+                foreach (ManagementObject obj in searcher.Get())
+                {
+                    double maxSpd = obj["MaxClockSpeed"] != null ? Convert.ToDouble(obj["MaxClockSpeed"], CultureInfo.InvariantCulture) : 0;
+                    if (maxSpd > 0) return maxSpd;
+                    double curSpd = obj["CurrentClockSpeed"] != null ? Convert.ToDouble(obj["CurrentClockSpeed"], CultureInfo.InvariantCulture) : 0;
+                    if (curSpd > 0) return curSpd;
+                }
+            }
+            catch
+            {
+            }
+            return 0;
+        }
+
+        private static PerformanceCounter InitCounter(string category, string counterName, string instanceName)
+        {
+            try
+            {
+                var counter = new PerformanceCounter(category, counterName, instanceName, true);
+                counter.NextValue();
+                return counter;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _perfCounter?.Dispose(); } catch { }
+            try { _utilCounter?.Dispose(); } catch { }
         }
     }
 }

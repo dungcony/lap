@@ -190,7 +190,9 @@ public final class SecurityAndPaperworkService {
                         ProviderID = [string]$p.ProviderID
                         UPN = [string]$p.UPN
                         DiscoveryUrl = [string]$p.DiscoveryServiceFullURL
+                        AADResourceID = [string]$p.AADResourceID
                         EnrollmentState = [int]$p.EnrollmentState
+                        EnrollmentType = [int]$p.EnrollmentType
                       }
                     }
                   }
@@ -232,8 +234,22 @@ public final class SecurityAndPaperworkService {
         String provider = n.path("ProviderID").asText("").trim();
         String upn = n.path("UPN").asText("").trim();
         String url = n.path("DiscoveryUrl").asText("").trim();
-        // Ignore Windows local diagnostic/consumer enrollment entries without an enterprise provider or MDM URL.
-        if (provider.equalsIgnoreCase("LocalOnly") || (provider.isBlank() && url.isBlank())) {
+        String aadResource = n.path("AADResourceID").asText("").trim();
+        int state = n.has("EnrollmentState") ? n.path("EnrollmentState").asInt(1) : 1;
+
+        // Ignore inactive entries or built-in Windows local/provisioning authorities without enterprise MDM identity.
+        if (state <= 0 && upn.isBlank() && url.isBlank()) {
+            return;
+        }
+        String lowerProvider = provider.toLowerCase(Locale.ROOT);
+        boolean isBuiltInLocalAuthority = lowerProvider.equals("localonly")
+                || lowerProvider.equals("deploy authority")
+                || lowerProvider.contains("local authority")
+                || lowerProvider.equals("wmi_bridge_server");
+        if (isBuiltInLocalAuthority && upn.isBlank() && url.isBlank() && aadResource.isBlank()) {
+            return;
+        }
+        if (provider.isBlank() && url.isBlank() && upn.isBlank()) {
             return;
         }
         String desc = (provider.isBlank() ? "MDM" : provider)
@@ -320,11 +336,90 @@ public final class SecurityAndPaperworkService {
                     "Chưa kiểm tra", "Chỉ hỗ trợ trên Windows.");
         }
         ProcessRunner.CommandResult res = ProcessRunner.run(List.of("manage-bde", "-status"), Duration.ofSeconds(6));
-        if (res.stdout().isBlank()) {
-            return new LockItem("BitLocker Encryption", DiagnosticSeverity.UNKNOWN,
-                    "Không đọc được manage-bde", "Kiểm tra quyền Administrator.");
+        String stdoutLower = res.stdout().toLowerCase(Locale.ROOT);
+        if (res.isSuccess() && (stdoutLower.contains("protection status") || stdoutLower.contains("volume "))) {
+            return parseBitLockerOutput(res.stdout(), notes);
         }
-        return parseBitLockerOutput(res.stdout(), notes);
+
+        String ps = """
+                $os = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption
+                $vols = @(Get-CimInstance -Namespace 'root\\cimv2\\security\\microsoftvolumeencryption' -ClassName Win32_EncryptableVolume -ErrorAction SilentlyContinue |
+                  ForEach-Object {
+                    $ls = 0
+                    try {
+                      $lr = Invoke-CimMethod -InputObject $_ -MethodName GetLockStatus -ErrorAction SilentlyContinue
+                      if ($lr -and $lr.ReturnValue -eq 0) { $ls = [int]$lr.LockStatus }
+                    } catch {}
+                    [PSCustomObject]@{
+                      DriveLetter = [string]$_.DriveLetter
+                      ProtectionStatus = [int]$_.ProtectionStatus
+                      LockStatus = $ls
+                      ConversionStatus = [int]$_.ConversionStatus
+                    }
+                  })
+                if ($vols.Count -eq 0 -and (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)) {
+                  $vols = @(Get-BitLockerVolume -ErrorAction SilentlyContinue |
+                    Select-Object @{N='DriveLetter';E={$_.MountPoint}}, @{N='ProtectionStatus';E={[int]$_.ProtectionStatus}}, @{N='LockStatus';E={[int]$_.LockStatus}}, @{N='ConversionStatus';E={[int]$_.VolumeStatus}})
+                }
+                [PSCustomObject]@{ os = [string]$os; volumes = $vols } | ConvertTo-Json -Compress
+                """;
+        ProcessRunner.CommandResult psRes = ProcessRunner.runPowerShell(ps, Duration.ofSeconds(8));
+        String errHint = !res.stderr().isBlank() ? res.stderr().trim() : res.stdout().trim();
+        return parseBitLockerFallbackJson(psRes.stdout(), errHint, notes);
+    }
+
+    public static LockItem parseBitLockerFallbackJson(String json, String manageBdeErr, List<String> notes) {
+        String osCaption = "";
+        if (json != null && !json.isBlank()) {
+            try {
+                JsonNode root = MAPPER.readTree(json);
+                osCaption = root.path("os").asText("").trim();
+                JsonNode vols = root.path("volumes");
+                List<JsonNode> volList = new ArrayList<>();
+                if (vols.isArray()) {
+                    vols.forEach(volList::add);
+                } else if (vols.isObject() && !vols.isEmpty()) {
+                    volList.add(vols);
+                }
+
+                if (!volList.isEmpty()) {
+                    boolean lockedVolume = false;
+                    boolean protectionOn = false;
+                    for (JsonNode v : volList) {
+                        if (v.path("LockStatus").asInt(0) == 1) {
+                            lockedVolume = true;
+                        }
+                        if (v.path("ProtectionStatus").asInt(0) == 1) {
+                            protectionOn = true;
+                        }
+                    }
+                    if (lockedVolume) {
+                        notes.add("Có phân vùng BitLocker / Device Encryption đang bị khóa (Locked).");
+                        return new LockItem("BitLocker Encryption", DiagnosticSeverity.FAIL,
+                                "CÓ Ổ ĐANG KHÓA BITLOCKER", "Yêu cầu người bán mở khóa và tắt mã hóa trước khi nhận máy.");
+                    }
+                    if (protectionOn) {
+                        return new LockItem("BitLocker Encryption", DiagnosticSeverity.WARN,
+                                "Đang bật mã hóa ổ đĩa (Protection On)",
+                                "Yêu cầu người bán cung cấp Recovery Key hoặc tắt BitLocker / Device Encryption trước khi bàn giao.");
+                    }
+                    return new LockItem("BitLocker Encryption", DiagnosticSeverity.PASS,
+                            "Đã tắt (Protection Off)", "Không có ổ đĩa nào bị khóa mã hóa BitLocker.");
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (osCaption.toLowerCase(Locale.ROOT).contains("home")) {
+            return new LockItem("BitLocker Encryption", DiagnosticSeverity.INFO,
+                    "Windows Home (Không có BitLocker Pro)",
+                    osCaption + " không tích hợp đầy đủ manage-bde; nếu bật Device Encryption hãy tắt trong Windows Settings -> Privacy & security.");
+        }
+        String detail = (manageBdeErr != null && !manageBdeErr.isBlank())
+                ? "Lỗi manage-bde/WMI: " + manageBdeErr
+                : "Không truy vấn được trạng thái BitLocker qua manage-bde lẫn WMI.";
+        return new LockItem("BitLocker Encryption", DiagnosticSeverity.UNKNOWN,
+                "Không đọc được trạng thái BitLocker", detail);
     }
 
     public static LockItem parseBitLockerOutput(String stdout, List<String> notes) {

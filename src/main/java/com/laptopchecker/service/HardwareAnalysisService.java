@@ -463,8 +463,17 @@ public final class HardwareAnalysisService {
             List<GpuInfo> gpus,
             List<StressModels.StressSample> samples
     ) {
-        int peakWatts = estimatePeakSystemWatts(cpu, gpus);
-        int recPsu = recommendPsuWattage(peakWatts);
+        return assessPsu(cpu, gpus, samples, false);
+    }
+
+    public StressModels.PsuAssessment assessPsu(
+            CpuInfo cpu,
+            List<GpuInfo> gpus,
+            List<StressModels.StressSample> samples,
+            boolean isLaptop
+    ) {
+        int peakWatts = estimatePeakSystemWatts(cpu, gpus, isLaptop);
+        int recPower = isLaptop ? recommendLaptopAdapterWatts(peakWatts) : recommendPsuWattage(peakWatts);
 
         Double min12 = null, max12 = null, min5 = null, min33 = null;
         for (StressModels.StressSample s : samples) {
@@ -481,7 +490,11 @@ public final class HardwareAnalysisService {
         }
 
         List<String> notes = new ArrayList<>();
-        notes.add(String.format("Công suất đỉnh ước tính toàn hệ thống: ~%dW -> Khuyến nghị PSU tối thiểu: %dW.", peakWatts, recPsu));
+        if (isLaptop) {
+            notes.add(String.format("Công suất đỉnh ước tính laptop: ~%dW -> Khuyến nghị củ sạc AC từ %dW trở lên (không áp dụng chuẩn PSU ATX desktop).", peakWatts, recPower));
+        } else {
+            notes.add(String.format("Công suất đỉnh ước tính toàn hệ thống: ~%dW -> Khuyến nghị PSU tối thiểu: %dW.", peakWatts, recPower));
+        }
 
         DiagnosticSeverity severity = DiagnosticSeverity.PASS;
         if (min12 != null) {
@@ -498,7 +511,9 @@ public final class HardwareAnalysisService {
             }
         } else {
             severity = DiagnosticSeverity.INFO;
-            notes.add("Mainboard/Laptop không lộ cảm biến điện áp +12V/+5V/+3.3V qua SuperIO.");
+            notes.add(isLaptop
+                    ? "Laptop sử dụng mạch nguồn/sạc EC nội bộ nên không lộ rail ATX +12V/+5V/+3.3V qua SuperIO. Nên cắm sạc khi stress để kiểm tra xem pin có bị tụt % hay không."
+                    : "Mainboard không lộ cảm biến điện áp +12V/+5V/+3.3V qua SuperIO.");
         }
 
         if (min5 != null && min5 < 4.75) {
@@ -510,36 +525,61 @@ public final class HardwareAnalysisService {
             notes.add(String.format(Locale.ROOT, "Đường +3.3V tụt dưới ngưỡng 3.135V (%.2fV).", min33));
         }
 
-        String summary = switch (severity) {
-            case FAIL -> "Phát hiện sụt áp đường nguồn vượt ngưỡng an toàn khi tải nặng!";
-            case WARN -> "Điện áp nguồn hơi sụt nhẹ khi tải — kiểm tra thêm tem PSU thực tế.";
-            case PASS -> String.format("Điện áp nguồn ổn định; hệ thống cần tối thiểu PSU %dW.", recPsu);
-            default -> String.format("Khuyến nghị PSU tối thiểu %dW (không có cảm biến rail điện áp).", recPsu);
-        };
+        String summary;
+        if (isLaptop) {
+            summary = switch (severity) {
+                case FAIL -> "Phát hiện sụt áp đường nguồn bất thường khi tải nặng!";
+                case WARN -> "Điện áp nguồn hơi sụt nhẹ khi tải — kiểm tra lại củ sạc AC đi kèm.";
+                default -> String.format("Laptop dùng củ sạc AC rời (khuyến nghị sạc tối thiểu %dW cho tải đỉnh ~%dW).", recPower, peakWatts);
+            };
+        } else {
+            summary = switch (severity) {
+                case FAIL -> "Phát hiện sụt áp đường nguồn vượt ngưỡng an toàn khi tải nặng!";
+                case WARN -> "Điện áp nguồn hơi sụt nhẹ khi tải — kiểm tra thêm tem PSU thực tế.";
+                case PASS -> String.format("Điện áp nguồn ổn định; hệ thống cần tối thiểu PSU %dW.", recPower);
+                default -> String.format("Khuyến nghị PSU tối thiểu %dW (không có cảm biến rail điện áp).", recPower);
+            };
+        }
 
         return new StressModels.PsuAssessment(
-                peakWatts, recPsu, min12, max12, min5, min33, severity, summary, notes);
+                peakWatts, recPower, min12, max12, min5, min33, severity, summary, notes);
     }
 
     public int estimatePeakSystemWatts(CpuInfo cpu, List<GpuInfo> gpus) {
-        int cpuW = 65;
+        return estimatePeakSystemWatts(cpu, gpus, false);
+    }
+
+    public int estimatePeakSystemWatts(CpuInfo cpu, List<GpuInfo> gpus, boolean isLaptop) {
+        int cpuW = isLaptop ? 35 : 65;
         if (cpu != null) {
             cpuW = db.findCpuSpec(cpu.name())
                     .map(c -> Math.max(c.tdpWatts(), c.maxPl2Watts()))
-                    .orElse(65);
+                    .orElse(cpuW);
         }
         int gpuW = 0;
         if (gpus != null) {
             for (GpuInfo g : gpus) {
                 if (g.discreteGpu()) {
                     gpuW += db.findGpuByPciId(g.vendorId(), g.deviceId())
-                            .or(() -> db.findGpuByReportedName(g.name(), false))
+                            .or(() -> db.findGpuByReportedName(g.name(), isLaptop))
                             .map(SpecDatabase.GpuSpecEntry::tdpWatts)
-                            .orElse(120);
+                            .orElse(isLaptop ? 65 : 120);
                 }
             }
         }
-        return cpuW + gpuW + 75;
+        int overhead = isLaptop ? 25 : 75;
+        return cpuW + gpuW + overhead;
+    }
+
+    public static int recommendLaptopAdapterWatts(int peakWatts) {
+        int raw = (int) Math.ceil(peakWatts * 1.15);
+        int[] adapterTiers = { 45, 65, 90, 100, 135, 170, 230, 300, 330 };
+        for (int tier : adapterTiers) {
+            if (tier >= raw) {
+                return tier;
+            }
+        }
+        return ((raw + 49) / 50) * 50;
     }
 
     public static int recommendPsuWattage(int peakWatts) {
