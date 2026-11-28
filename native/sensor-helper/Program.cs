@@ -553,17 +553,25 @@ namespace HardwareSensorHelper
             return source.Substring(idx + prefix.Length, length);
         }
 
+        private static string NormalizeGpuName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "";
+            return name.Replace("(R)", "").Replace("(r)", "")
+                .Replace("(TM)", "").Replace("(tm)", "")
+                .Trim().ToLowerInvariant();
+        }
+
         private static Dictionary<string, string> FindMatchingWmiGpu(
             string lhmName,
             List<Dictionary<string, string>> wmiList)
         {
             if (string.IsNullOrEmpty(lhmName) || wmiList.Count == 0) return null;
-            string normLhm = lhmName.Trim().ToLowerInvariant();
+            string normLhm = NormalizeGpuName(lhmName);
 
             foreach (var w in wmiList)
             {
-                string wn = (w.ContainsKey("wmiName") ? w["wmiName"] : "").ToLowerInvariant();
-                if (wn == normLhm || wn.Contains(normLhm) || normLhm.Contains(wn))
+                string wn = NormalizeGpuName(w.ContainsKey("wmiName") ? w["wmiName"] : "");
+                if (!string.IsNullOrEmpty(wn) && (wn == normLhm || wn.Contains(normLhm) || normLhm.Contains(wn)))
                 {
                     return w;
                 }

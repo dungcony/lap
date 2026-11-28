@@ -12,8 +12,8 @@ public record GpuInfo(
         boolean discreteGpu
 ) {
     public String pciIdFormatted() {
-        if (vendorId == null || deviceId == null) {
-            return "N/A";
+        if (vendorId == null || vendorId.isBlank() || deviceId == null || deviceId.isBlank()) {
+            return (vendorId != null && !vendorId.isBlank()) ? vendorId.toUpperCase() + ":N/A" : "N/A";
         }
         return vendorId.toUpperCase() + ":" + deviceId.toUpperCase();
     }

@@ -45,17 +45,29 @@ public final class SystemInfoService {
 
         ComputerSystem cs = hal.getComputerSystem();
         SystemOverview.DeviceType deviceType = detectDeviceType(hal, cs.getManufacturer(), cs.getModel());
-        String sku = readSystemSkuViaWmi().orElse("");
+        WindowsSystemMeta winMeta = readWindowsSystemMeta();
+        String sku = winMeta.sku();
         boolean isAdmin = checkAdminPrivileges();
+
+        String mbMfg = cleanHardwareField(safeStr(cs.getBaseboard().getManufacturer()));
+        if (mbMfg.isBlank()) {
+            mbMfg = winMeta.boardMfg();
+        }
+        String mbModel = cleanHardwareField(safeStr(cs.getBaseboard().getModel()));
+        if (mbModel.isBlank()) {
+            mbModel = !winMeta.boardModel().isBlank() ? winMeta.boardModel() : winMeta.boardProduct();
+        }
+
+        SensorSnapshot sensors = existingSensors != null ? existingSensors : new SensorHelperService().readOnce();
 
         SystemOverview overview = new SystemOverview(
                 deviceType,
-                safeStr(cs.getManufacturer()),
-                safeStr(cs.getModel()),
+                cleanHardwareField(safeStr(cs.getManufacturer())),
+                cleanHardwareField(safeStr(cs.getModel())),
                 sku,
-                safeStr(cs.getSerialNumber()),
-                safeStr(cs.getBaseboard().getManufacturer()),
-                safeStr(cs.getBaseboard().getModel()),
+                cleanHardwareField(safeStr(cs.getSerialNumber())),
+                mbMfg,
+                mbModel,
                 safeStr(cs.getFirmware().getVersion()),
                 safeStr(cs.getFirmware().getReleaseDate()),
                 os.getFamily() + " " + os.getVersionInfo().getVersion(),
@@ -66,18 +78,22 @@ public final class SystemInfoService {
 
         CentralProcessor proc = hal.getProcessor();
         CentralProcessor.ProcessorIdentifier pid = proc.getProcessorIdentifier();
+        long baseClock = pid.getVendorFreq() > 0 ? pid.getVendorFreq() / 1_000_000L : 0L;
+        long maxClock = proc.getMaxFreq() > 0 ? proc.getMaxFreq() / 1_000_000L : 0L;
+        if (sensors != null && sensors.cpuMaxClockMhz() != null && sensors.cpuMaxClockMhz() > maxClock) {
+            maxClock = Math.round(sensors.cpuMaxClockMhz());
+        }
         CpuInfo cpu = new CpuInfo(
                 safeStr(pid.getName()),
                 safeStr(pid.getVendor()),
                 safeStr(pid.getIdentifier()),
                 proc.getPhysicalProcessorCount(),
                 proc.getLogicalProcessorCount(),
-                pid.getVendorFreq() > 0 ? pid.getVendorFreq() / 1_000_000L : 0L,
-                proc.getMaxFreq() > 0 ? proc.getMaxFreq() / 1_000_000L : 0L
+                baseClock,
+                maxClock
         );
 
         List<RamModuleInfo> ramModules = collectRamModules(hal);
-        SensorSnapshot sensors = existingSensors != null ? existingSensors : new SensorHelperService().readOnce();
         List<GpuInfo> gpus = collectGpus(hal, sensors, deviceType == SystemOverview.DeviceType.LAPTOP);
 
         return new HardwareSnapshotBundle(overview, cpu, ramModules, gpus, sensors);
@@ -109,26 +125,50 @@ public final class SystemInfoService {
             return SystemOverview.DeviceType.LAPTOP;
         }
         String combined = (safeStr(manufacturer) + " " + safeStr(model)).toLowerCase(Locale.ROOT);
-        if (combined.contains("thinkpad") || combined.contains("latitude") || combined.contains("elitebook")
-                || combined.contains("probook") || combined.contains("zenbook") || combined.contains("vivobook")
-                || combined.contains("legion") || combined.contains("inspiron") || combined.contains("xps")) {
+        if (combined.contains("thinkpad") || combined.contains("ideapad") || combined.contains("thinkbook")
+                || combined.contains("yoga") || combined.contains("latitude") || combined.contains("elitebook")
+                || combined.contains("probook") || combined.contains("pavilion") || combined.contains("victus")
+                || combined.contains("omen") || combined.contains("zenbook") || combined.contains("vivobook")
+                || combined.contains("legion") || combined.contains("inspiron") || combined.contains("xps")
+                || combined.contains("nitro") || combined.contains("predator") || combined.contains("aspire")
+                || combined.contains("swift") || combined.contains("tuf") || combined.contains("rog")
+                || combined.contains("modern") || combined.contains("katana")) {
             return SystemOverview.DeviceType.LAPTOP;
         }
         return ToolLocator.isWindows() ? SystemOverview.DeviceType.DESKTOP : SystemOverview.DeviceType.UNKNOWN;
     }
 
-    private Optional<String> readSystemSkuViaWmi() {
+    private record WindowsSystemMeta(String sku, String boardMfg, String boardProduct, String boardModel) {
+    }
+
+    private WindowsSystemMeta readWindowsSystemMeta() {
         if (!ToolLocator.isWindows()) {
-            return Optional.empty();
+            return new WindowsSystemMeta("", "", "", "");
         }
-        ProcessRunner.CommandResult res = ProcessRunner.runPowerShell(
-                "(Get-CimInstance Win32_ComputerSystem).SystemSKUNumber",
-                Duration.ofSeconds(5)
-        );
+        String ps = """
+                $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue | Select-Object -First 1
+                $bb = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue | Select-Object -First 1
+                [PSCustomObject]@{
+                  sku = if ($cs -and $cs.SystemSKUNumber) { [string]$cs.SystemSKUNumber } else { '' }
+                  boardMfg = if ($bb -and $bb.Manufacturer) { [string]$bb.Manufacturer } else { '' }
+                  boardProduct = if ($bb -and $bb.Product) { [string]$bb.Product } else { '' }
+                  boardModel = if ($bb -and $bb.Model) { [string]$bb.Model } else { '' }
+                } | ConvertTo-Json -Compress
+                """;
+        ProcessRunner.CommandResult res = ProcessRunner.runPowerShell(ps, Duration.ofSeconds(5));
         if (res.isSuccess() && !res.stdout().isBlank()) {
-            return Optional.of(res.stdout().trim());
+            try {
+                JsonNode n = MAPPER.readTree(res.stdout());
+                return new WindowsSystemMeta(
+                        cleanHardwareField(n.path("sku").asText("")),
+                        cleanHardwareField(n.path("boardMfg").asText("")),
+                        cleanHardwareField(n.path("boardProduct").asText("")),
+                        cleanHardwareField(n.path("boardModel").asText(""))
+                );
+            } catch (Exception ignored) {
+            }
         }
-        return Optional.empty();
+        return new WindowsSystemMeta("", "", "", "");
     }
 
     private boolean checkAdminPrivileges() {
@@ -211,11 +251,15 @@ public final class SystemInfoService {
 
     private List<GpuInfo> collectGpus(HardwareAbstractionLayer hal, SensorSnapshot sensors, boolean isLaptop) {
         List<DxgiAdapterInfo> dxgiList = queryDxgiAdapters();
+        List<GraphicsCard> oshiCards = hal.getGraphicsCards();
         List<GpuInfo> result = new ArrayList<>();
 
         if (!dxgiList.isEmpty()) {
             for (DxgiAdapterInfo d : dxgiList) {
                 SensorSnapshot.GpuSensor sensorMatch = matchGpuSensor(d.name(), d.deviceId(), sensors);
+                String driverVer = sensorMatch != null && sensorMatch.driverVersion() != null
+                        ? sensorMatch.driverVersion()
+                        : findOshiDriverVersion(d.name(), oshiCards);
                 boolean discrete = isDiscreteGpu(d.vendorId(), d.name(), d.dedicatedVramMb());
                 result.add(new GpuInfo(
                         d.name(),
@@ -223,7 +267,7 @@ public final class SystemInfoService {
                         d.deviceId(),
                         d.subSysId(),
                         d.dedicatedVramMb(),
-                        sensorMatch != null && sensorMatch.driverVersion() != null ? sensorMatch.driverVersion() : "",
+                        driverVer,
                         sensorMatch != null && sensorMatch.vbiosVersion() != null ? sensorMatch.vbiosVersion() : "",
                         sensorMatch != null && sensorMatch.pcieLinkInfo() != null ? sensorMatch.pcieLinkInfo() : "",
                         discrete
@@ -232,10 +276,36 @@ public final class SystemInfoService {
             return result;
         }
 
-        for (GraphicsCard gc : hal.getGraphicsCards()) {
+        List<WmiVideoController> wmiGpus = queryWmiVideoControllers();
+        for (GraphicsCard gc : oshiCards) {
             String devIdRaw = safeStr(gc.getDeviceId());
             String ven = extractHexId(devIdRaw, "VEN_");
             String dev = extractHexId(devIdRaw, "DEV_");
+            String subSys = extractSegment(devIdRaw, "SUBSYS_", 8);
+
+            SensorSnapshot.GpuSensor sensorMatch = matchGpuSensor(gc.getName(), dev, sensors);
+            WmiVideoController wmiMatch = matchWmiVideoController(gc.getName(), wmiGpus);
+
+            if (ven == null && sensorMatch != null && isHex4(sensorMatch.vendorId())) {
+                ven = sensorMatch.vendorId().toUpperCase(Locale.ROOT);
+            }
+            if (dev == null && sensorMatch != null && isHex4(sensorMatch.deviceId())) {
+                dev = sensorMatch.deviceId().toUpperCase(Locale.ROOT);
+            }
+            if (subSys == null && sensorMatch != null && sensorMatch.subSystemId() != null) {
+                subSys = sensorMatch.subSystemId();
+            }
+
+            if (ven == null && wmiMatch != null) {
+                ven = extractHexId(wmiMatch.pnpDeviceId(), "VEN_");
+            }
+            if (dev == null && wmiMatch != null) {
+                dev = extractHexId(wmiMatch.pnpDeviceId(), "DEV_");
+            }
+            if (subSys == null && wmiMatch != null) {
+                subSys = extractSegment(wmiMatch.pnpDeviceId(), "SUBSYS_", 8);
+            }
+
             if (ven == null && gc.getVendor().toUpperCase(Locale.ROOT).contains("NVIDIA")) {
                 ven = "10DE";
             } else if (ven == null && gc.getVendor().toUpperCase(Locale.ROOT).contains("AMD")) {
@@ -243,18 +313,26 @@ public final class SystemInfoService {
             } else if (ven == null && gc.getVendor().toUpperCase(Locale.ROOT).contains("INTEL")) {
                 ven = "8086";
             }
+
             long vramMb = gc.getVRam() / (1024L * 1024L);
-            SensorSnapshot.GpuSensor sensorMatch = matchGpuSensor(gc.getName(), dev, sensors);
             if (sensorMatch != null && sensorMatch.vramTotalMb() != null && sensorMatch.vramTotalMb() > vramMb) {
                 vramMb = Math.round(sensorMatch.vramTotalMb());
             }
+            String driverVer = sensorMatch != null && sensorMatch.driverVersion() != null && !sensorMatch.driverVersion().isBlank()
+                    ? sensorMatch.driverVersion()
+                    : (wmiMatch != null && !wmiMatch.driverVersion().isBlank()
+                    ? wmiMatch.driverVersion()
+                    : cleanDriverVersion(gc.getVersionInfo()));
+
+            // Avoid exposing WMI adapter labels like "VideoController1" as PCI device IDs.
+            String cleanDev = isHex4(dev) ? dev.toUpperCase(Locale.ROOT) : "";
             result.add(new GpuInfo(
                     safeStr(gc.getName()),
-                    ven,
-                    dev != null ? dev : devIdRaw,
-                    sensorMatch != null ? sensorMatch.subSystemId() : null,
+                    ven != null ? ven.toUpperCase(Locale.ROOT) : "",
+                    cleanDev,
+                    subSys,
                     vramMb,
-                    safeStr(gc.getVersionInfo()),
+                    driverVer,
                     sensorMatch != null ? safeStr(sensorMatch.vbiosVersion()) : "",
                     sensorMatch != null ? safeStr(sensorMatch.pcieLinkInfo()) : "",
                     isDiscreteGpu(ven, gc.getName(), vramMb)
@@ -264,6 +342,9 @@ public final class SystemInfoService {
     }
 
     private record DxgiAdapterInfo(String name, String vendorId, String deviceId, String subSysId, long dedicatedVramMb) {
+    }
+
+    private record WmiVideoController(String name, String pnpDeviceId, String driverVersion) {
     }
 
     private List<DxgiAdapterInfo> queryDxgiAdapters() {
@@ -297,23 +378,96 @@ public final class SystemInfoService {
         return list;
     }
 
+    private List<WmiVideoController> queryWmiVideoControllers() {
+        if (!ToolLocator.isWindows()) {
+            return List.of();
+        }
+        String ps = "Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object Name,PNPDeviceID,DriverVersion | ConvertTo-Json -Compress";
+        ProcessRunner.CommandResult res = ProcessRunner.runPowerShell(ps, Duration.ofSeconds(5));
+        if (!res.isSuccess() || res.stdout().isBlank()) {
+            return List.of();
+        }
+        List<WmiVideoController> list = new ArrayList<>();
+        try {
+            JsonNode root = MAPPER.readTree(res.stdout());
+            if (root.isObject()) {
+                list.add(new WmiVideoController(
+                        root.path("Name").asText("").trim(),
+                        root.path("PNPDeviceID").asText("").trim(),
+                        root.path("DriverVersion").asText("").trim()
+                ));
+            } else if (root.isArray()) {
+                for (JsonNode n : root) {
+                    list.add(new WmiVideoController(
+                            n.path("Name").asText("").trim(),
+                            n.path("PNPDeviceID").asText("").trim(),
+                            n.path("DriverVersion").asText("").trim()
+                    ));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
+    private WmiVideoController matchWmiVideoController(String gpuName, List<WmiVideoController> wmiList) {
+        String target = normalizeGpuName(gpuName);
+        if (target.isBlank()) {
+            return null;
+        }
+        for (WmiVideoController w : wmiList) {
+            String candidate = normalizeGpuName(w.name());
+            if (!candidate.isBlank() && (candidate.equals(target) || candidate.contains(target) || target.contains(candidate))) {
+                return w;
+            }
+        }
+        return null;
+    }
+
+    private String findOshiDriverVersion(String gpuName, List<GraphicsCard> cards) {
+        String target = normalizeGpuName(gpuName);
+        if (target.isBlank() || cards == null) {
+            return "";
+        }
+        for (GraphicsCard gc : cards) {
+            String candidate = normalizeGpuName(gc.getName());
+            if (!candidate.isBlank() && (candidate.equals(target) || candidate.contains(target) || target.contains(candidate))) {
+                return cleanDriverVersion(gc.getVersionInfo());
+            }
+        }
+        return "";
+    }
+
     private SensorSnapshot.GpuSensor matchGpuSensor(String gpuName, String deviceId, SensorSnapshot sensors) {
         if (sensors == null || sensors.gpus() == null) {
             return null;
         }
+        String normTarget = normalizeGpuName(gpuName);
         for (SensorSnapshot.GpuSensor gs : sensors.gpus()) {
-            if (deviceId != null && gs.deviceId() != null && deviceId.equalsIgnoreCase(gs.deviceId())) {
+            if (deviceId != null && !deviceId.isBlank() && gs.deviceId() != null && deviceId.equalsIgnoreCase(gs.deviceId())) {
                 return gs;
             }
-            if (gpuName != null && gs.name() != null) {
-                String a = gpuName.toLowerCase(Locale.ROOT);
-                String b = gs.name().toLowerCase(Locale.ROOT);
-                if (a.contains(b) || b.contains(a)) {
+            if (!normTarget.isBlank() && gs.name() != null) {
+                String normSensor = normalizeGpuName(gs.name());
+                if (!normSensor.isBlank() && (normTarget.contains(normSensor) || normSensor.contains(normTarget))) {
                     return gs;
                 }
             }
         }
         return null;
+    }
+
+    private static String normalizeGpuName(String name) {
+        if (name == null) {
+            return "";
+        }
+        return name.replace("(R)", "")
+                .replace("(r)", "")
+                .replace("(TM)", "")
+                .replace("(tm)", "")
+                .replaceAll("\\s+", " ")
+                .trim()
+                .toLowerCase(Locale.ROOT);
     }
 
     private boolean isDiscreteGpu(String vendorId, String name, long vramMb) {
@@ -329,15 +483,54 @@ public final class SystemInfoService {
     }
 
     private static String extractHexId(String pnp, String key) {
+        return extractSegment(pnp, key, 4);
+    }
+
+    private static String extractSegment(String pnp, String key, int len) {
         if (pnp == null) {
             return null;
         }
         String upper = pnp.toUpperCase(Locale.ROOT);
         int idx = upper.indexOf(key);
-        if (idx >= 0 && idx + key.length() + 4 <= upper.length()) {
-            return upper.substring(idx + key.length(), idx + key.length() + 4);
+        if (idx >= 0 && idx + key.length() + len <= upper.length()) {
+            return upper.substring(idx + key.length(), idx + key.length() + len);
         }
         return null;
+    }
+
+    private static boolean isHex4(String s) {
+        if (s == null || s.length() != 4) {
+            return false;
+        }
+        for (int i = 0; i < 4; i++) {
+            char c = s.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+            if (!hex) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String cleanDriverVersion(String raw) {
+        String s = safeStr(raw);
+        if (s.toLowerCase(Locale.ROOT).startsWith("driverversion=")) {
+            s = s.substring("driverversion=".length()).trim();
+        }
+        return s;
+    }
+
+    private static String cleanHardwareField(String raw) {
+        String s = safeStr(raw);
+        if (s.isBlank()) {
+            return "";
+        }
+        String lower = s.toLowerCase(Locale.ROOT);
+        if (lower.equals("unknown") || lower.equals("invalid") || lower.equals("default string")
+                || lower.equals("to be filled by o.e.m.") || lower.equals("none") || lower.equals("n/a")) {
+            return "";
+        }
+        return s;
     }
 
     private static String safeStr(String s) {

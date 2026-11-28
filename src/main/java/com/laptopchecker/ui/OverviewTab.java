@@ -120,6 +120,10 @@ public final class OverviewTab extends JPanel {
                         findings.add(new Finding(d.severity(), "Ổ cứng", d.model(), d.verdict()));
                     }
                 }
+                if (battery != null && battery.present()
+                        && (battery.severity() == DiagnosticSeverity.FAIL || battery.severity() == DiagnosticSeverity.WARN)) {
+                    findings.add(new Finding(battery.severity(), "Pin", battery.name(), battery.verdict()));
+                }
                 if (sensors != null && sensors.warnings() != null) {
                     for (String w : sensors.warnings()) {
                         findings.add(new Finding(DiagnosticSeverity.INFO, "Cảm biến", "Thông báo driver cảm biến", w));
@@ -158,13 +162,22 @@ public final class OverviewTab extends JPanel {
         specTableModel.addRow(new Object[]{"Hãng / Model / SKU",
                 String.format("%s | %s | SKU: %s", ov.manufacturer(), ov.model(), ov.sku().isBlank() ? "N/A" : ov.sku())});
         specTableModel.addRow(new Object[]{"Serial Number", ov.serialNumber().isBlank() ? "N/A" : ov.serialNumber()});
+        String mbDesc = (ov.motherboardManufacturer() + " " + ov.motherboardModel()).trim();
         specTableModel.addRow(new Object[]{"Bo mạch chủ (Mainboard)",
-                ov.motherboardManufacturer() + " " + ov.motherboardModel()});
+                mbDesc.isBlank() ? "N/A (OEM ẩn trong SMBIOS)" : mbDesc});
         specTableModel.addRow(new Object[]{"BIOS / Hệ điều hành",
                 String.format("BIOS %s (%s) | %s (Build %s)", ov.biosVersion(), ov.biosDate(), ov.osName(), ov.osBuild())});
+        String clockDesc;
+        if (cpu.maxClockMhz() > cpu.baseClockMhz() + 50) {
+            clockDesc = String.format(Locale.ROOT, "Base %d MHz, Max %d MHz", cpu.baseClockMhz(), cpu.maxClockMhz());
+        } else if (cpu.baseClockMhz() > 0) {
+            clockDesc = String.format(Locale.ROOT, "Xung cơ bản %d MHz (Boost động xem tab Stress)", cpu.baseClockMhz());
+        } else {
+            clockDesc = "Xung nhịp: N/A";
+        }
         specTableModel.addRow(new Object[]{"CPU",
-                String.format("%s (%d nhân / %d luồng, Base %d MHz, Max %d MHz)",
-                        cpu.name(), cpu.physicalCores(), cpu.logicalCores(), cpu.baseClockMhz(), cpu.maxClockMhz())});
+                String.format(Locale.ROOT, "%s (%d nhân / %d luồng, %s)",
+                        cpu.name(), cpu.physicalCores(), cpu.logicalCores(), clockDesc)});
 
         double totalRamGb = rams.stream().mapToDouble(RamModuleInfo::capacityGb).sum();
         StringBuilder ramDesc = new StringBuilder(String.format(Locale.ROOT, "Tổng %.0f GB (%d thanh): ", totalRamGb, rams.size()));
@@ -180,9 +193,10 @@ public final class OverviewTab extends JPanel {
 
         for (int i = 0; i < gpus.size(); i++) {
             GpuInfo g = gpus.get(i);
+            String gpuTypeTag = g.discreteGpu() ? "GPU rời" : "iGPU";
             specTableModel.addRow(new Object[]{"GPU #" + (i + 1),
-                    String.format("%s | VRAM: %d MB | PCI: %s | Driver: %s | VBIOS: %s",
-                            g.name(), g.dedicatedVramMb(), g.pciIdFormatted(),
+                    String.format("%s (%s) | VRAM: %d MB | PCI: %s | Driver: %s | VBIOS: %s",
+                            g.name(), gpuTypeTag, g.dedicatedVramMb(), g.pciIdFormatted(),
                             g.driverVersion().isBlank() ? "N/A" : g.driverVersion(),
                             g.vbiosVersion().isBlank() ? "N/A" : g.vbiosVersion())});
         }
@@ -197,12 +211,19 @@ public final class OverviewTab extends JPanel {
         }
 
         BatteryInfo bat = payload.battery();
-        specTableModel.addRow(new Object[]{"Pin",
-                bat.present()
-                        ? String.format(Locale.ROOT, "%s | Thực tế %d/%d mWh (Chai %.1f%%, %s lần sạc)",
-                        bat.name(), bat.fullChargeCapacityMwh(), bat.designCapacityMwh(),
-                        bat.wearPercent(), bat.cycleCount() >= 0 ? bat.cycleCount() : "N/A")
-                        : "Không có pin (PC Desktop)"});
+        String batText;
+        if (!bat.present()) {
+            batText = "Không có pin (PC Desktop)";
+        } else if (bat.designCapacityMwh() > 0 && bat.wearPercent() >= 0.0) {
+            batText = String.format(Locale.ROOT, "%s | Thực tế %d/%d mWh (Chai %.1f%%, %s lần sạc)",
+                    bat.name(), bat.fullChargeCapacityMwh(), bat.designCapacityMwh(),
+                    bat.wearPercent(), bat.cycleCount() >= 0 ? bat.cycleCount() : "N/A");
+        } else {
+            batText = String.format(Locale.ROOT, "%s | Thực tế %d mWh / Thiết kế: N/A (Độ chai: N/A, %s lần sạc)",
+                    bat.name(), bat.fullChargeCapacityMwh(),
+                    bat.cycleCount() >= 0 ? bat.cycleCount() : "N/A");
+        }
+        specTableModel.addRow(new Object[]{"Pin", batText});
 
         for (Finding f : payload.findings()) {
             findingsTableModel.addRow(new Object[]{f.severity(), f.category(), f.title(), f.detail()});

@@ -62,8 +62,8 @@ public final class BatteryService {
                   name = $bat.Name
                   manufacturer = if ($static) { $static.ManufactureName } else { '' }
                   chemistry = [string]$bat.Chemistry
-                  designMwh = if ($static) { [int]$static.DesignedCapacity } else { [int]$bat.DesignCapacity }
-                  fullMwh = if ($full) { [int]$full.FullChargedCapacity } else { [int]$bat.FullChargeCapacity }
+                  designMwh = if ($static -and [int]$static.DesignedCapacity -gt 0) { [int]$static.DesignedCapacity } elseif ($bat.DesignCapacity) { [int]$bat.DesignCapacity } else { 0 }
+                  fullMwh = if ($full -and [int]$full.FullChargedCapacity -gt 0) { [int]$full.FullChargedCapacity } elseif ($bat.FullChargeCapacity) { [int]$bat.FullChargeCapacity } else { 0 }
                   remainingMwh = if ($status) { [int]$status.RemainingCapacity } else { 0 }
                   chargePct = [double]$bat.EstimatedChargeRemaining
                   cycleCount = if ($cyc) { [int]$cyc.CycleCount } else { -1 }
@@ -118,17 +118,20 @@ public final class BatteryService {
             int voltageMv,
             String powerState
     ) {
-        double wearPct = 0.0;
+        double wearPct = -1.0;
         if (designMwh > 0 && fullMwh > 0) {
             wearPct = Math.max(0.0, Math.min(100.0, (1.0 - ((double) fullMwh / designMwh)) * 100.0));
+            wearPct = Math.round(wearPct * 10.0) / 10.0;
         }
-        wearPct = Math.round(wearPct * 10.0) / 10.0;
 
         DiagnosticSeverity severity;
         String verdict;
         if (designMwh <= 0 || fullMwh <= 0) {
             severity = DiagnosticSeverity.WARN;
-            verdict = "Không đọc được đầy đủ thông số dung lượng pin (có thể mạch pin bị khóa hoặc pin thay thế không chuẩn).";
+            verdict = cycleCount >= 500
+                    ? String.format(Locale.ROOT,
+                    "Không đọc được dung lượng thiết kế pin (WMI báo 0), nhưng đã sạc %d lần — pin đã hao mòn nhiều, nên test thực tế thời lượng.", cycleCount)
+                    : "Không đọc được đầy đủ thông số dung lượng pin (có thể mạch pin bị khóa hoặc pin thay thế không chuẩn).";
         } else if (wearPct >= 40.0) {
             severity = DiagnosticSeverity.FAIL;
             verdict = String.format(Locale.ROOT, "Pin chai nặng (%.1f%%) — nên thương lượng giảm giá hoặc thay pin mới.", wearPct);

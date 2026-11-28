@@ -285,7 +285,7 @@ public final class HardwareAnalysisService {
                     DiagnosticSeverity.INFO,
                     "Đối chiếu Model Laptop",
                     "Model '" + overview.model() + "' chưa có trong DB mẫu offline",
-                    "App đã hiển thị toàn bộ cấu hình thực tế đọc từ máy; bạn có thể tra trực tiếp Serial ở tab Giấy tờ & Khóa."
+                    "BIOS/máy không tự lưu cấu hình xuất xưởng của hãng — App đã đọc cấu hình thực tế trên máy; hãy mở tab 7 (Giấy tờ & Khóa máy) để tra nhanh Serial/PSREF trên web chính hãng."
             ));
             return;
         }
@@ -295,8 +295,8 @@ public final class HardwareAnalysisService {
                 DiagnosticSeverity.PASS,
                 "Nhận diện Model Laptop",
                 String.format("Khớp dòng máy: %s (ra mắt ~%d)", spec.modelName(), spec.releaseYear()),
-                String.format("Chuẩn RAM: %s (%s GB) | Pin gốc: %d–%d Wh",
-                        spec.ramType(), spec.expectedRamGbOptions(),
+                String.format("Chuẩn RAM: %s (%s GB) | Ổ gốc: %s GB | Pin gốc: %d–%d Wh",
+                        spec.ramType(), spec.expectedRamGbOptions(), spec.expectedStorageGbOptions(),
                         spec.expectedBatteryWhMin(), spec.expectedBatteryWhMax())
         ));
 
@@ -329,8 +329,11 @@ public final class HardwareAnalysisService {
 
         if (ramModules != null && !ramModules.isEmpty() && spec.ramType() != null) {
             String actualRamType = ramModules.get(0).memoryType();
-            if (!actualRamType.isBlank() && !actualRamType.equals("Unknown")
-                    && !spec.ramType().toUpperCase(Locale.ROOT).contains(actualRamType.toUpperCase(Locale.ROOT))) {
+            String actualUpper = actualRamType.toUpperCase(Locale.ROOT);
+            String specUpper = spec.ramType().toUpperCase(Locale.ROOT);
+            boolean ramMatches = specUpper.contains(actualUpper)
+                    || (actualUpper.startsWith("LPDDR") && specUpper.contains("LPDDR"));
+            if (!actualRamType.isBlank() && !actualRamType.equals("Unknown") && !ramMatches) {
                 findings.add(new Finding(
                         DiagnosticSeverity.INFO,
                         "Loại RAM Laptop",

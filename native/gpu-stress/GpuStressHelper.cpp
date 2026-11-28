@@ -84,9 +84,8 @@ static void PrintAdaptersJson(const std::vector<AdapterEntry>& adapters) {
         uint64_t sysMb = static_cast<uint64_t>(a.desc.DedicatedSystemMemory) / (1024ULL * 1024ULL);
         uint64_t sharedMb = static_cast<uint64_t>(a.desc.SharedSystemMemory) / (1024ULL * 1024ULL);
 
-        char hexBuf[64];
-        std::snprintf(hexBuf, sizeof(hexBuf),
-            "{\"index\":%u,\"name\":\"%s\",\"vendorId\":\"%04X\",\"deviceId\":\"%04X\",\"subSysId\":\"%08X\",\"dedicatedVramMb\":%llu,\"dedicatedSysMb\":%llu,\"sharedSysMb\":%llu}",
+        std::printf(
+            "{\"index\":%u,\"name\":\"%s\",\"vendorId\":\"%04X\",\"deviceId\":\"%04X\",\"subSysId\":\"%08X\",\"dedicatedVramMb\":%llu,\"dedicatedSysMb\":%llu,\"sharedSysMb\":%llu}%s",
             a.index,
             EscapeJson(name).c_str(),
             a.desc.VendorId,
@@ -94,8 +93,8 @@ static void PrintAdaptersJson(const std::vector<AdapterEntry>& adapters) {
             a.desc.SubSysId,
             static_cast<unsigned long long>(dedMb),
             static_cast<unsigned long long>(sysMb),
-            static_cast<unsigned long long>(sharedMb));
-        std::printf("%s%s", hexBuf, (i + 1 < adapters.size()) ? "," : "");
+            static_cast<unsigned long long>(sharedMb),
+            (i + 1 < adapters.size()) ? "," : "");
     }
     std::printf("]\n");
     std::fflush(stdout);

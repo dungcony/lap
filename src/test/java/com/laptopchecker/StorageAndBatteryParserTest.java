@@ -126,5 +126,27 @@ class StorageAndBatteryParserTest {
         assertTrue(worn.present());
         assertEquals(44.0, worn.wearPercent(), 0.2);
         assertEquals(DiagnosticSeverity.FAIL, worn.severity());
+
+        BatteryInfo missingDesign = BatteryService.parseWindowsBatteryJson("""
+                {
+                  "present": true,
+                  "name": "L15L2PB3",
+                  "manufacturer": "",
+                  "chemistry": "6",
+                  "designMwh": 0,
+                  "fullMwh": 29980,
+                  "remainingMwh": 20000,
+                  "chargePct": 66.7,
+                  "cycleCount": 1049,
+                  "voltageMv": 7500,
+                  "charging": false,
+                  "discharging": true,
+                  "powerOnline": false
+                }
+                """);
+        assertTrue(missingDesign.present());
+        assertTrue(missingDesign.wearPercent() < 0);
+        assertEquals(DiagnosticSeverity.WARN, missingDesign.severity());
+        assertTrue(missingDesign.verdict().contains("1049"));
     }
 }

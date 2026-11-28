@@ -31,5 +31,13 @@ class SpecDatabaseTest {
         var laptop = db.findLaptopSpec("LENOVO", "20W00050VN ThinkPad T14 Gen 2", "LENOVO_MT_20W0");
         assertTrue(laptop.isPresent());
         assertTrue(laptop.get().modelName().contains("T14"));
+
+        var ideapad = db.findLaptopSpec("LENOVO", "81WE", "LENOVO_MT_81WE_BU_idea_FM_IdeaPad 3 15IIL05");
+        assertTrue(ideapad.isPresent());
+        assertTrue(ideapad.get().modelName().contains("IdeaPad 3"));
+
+        var i3 = db.findCpuSpec("Intel(R) Core(TM) i3-1005G1 CPU @ 1.20GHz");
+        assertTrue(i3.isPresent());
+        assertEquals("Intel Gen 10", i3.get().generation());
     }
 }

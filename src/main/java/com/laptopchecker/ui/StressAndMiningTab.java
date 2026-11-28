@@ -176,8 +176,10 @@ public final class StressAndMiningTab extends JPanel {
         }
 
         if (gpus != null) {
+            boolean isLaptop = cachedBundle != null && cachedBundle.overview() != null
+                    && cachedBundle.overview().deviceType() == com.laptopchecker.model.SystemOverview.DeviceType.LAPTOP;
             StringBuilder sb = new StringBuilder();
-            analysisService.analyzeGpuFakeAndSpecs(gpus, false).forEach(f ->
+            analysisService.analyzeGpuFakeAndSpecs(gpus, isLaptop).forEach(f ->
                     sb.append("[").append(f.severity().labelVi()).append("] ")
                             .append(f.title()).append("\n  ").append(f.detail()).append("\n\n"));
             psuAndSpecArea.setText(sb.toString());

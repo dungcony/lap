@@ -53,6 +53,32 @@
   },
   {
     "manufacturer": "Lenovo",
+    "modelName": "Lenovo IdeaPad 3 (14/15 IIL05 / ITL6 / ALC6 / ABA7)",
+    "patterns": ["IdeaPad 3", "81WE", "81WD", "82H8", "82KU", "82RK", "82XM"],
+    "releaseYear": 2020,
+    "expectedCpuHints": ["i3-", "i5-", "i7-", "Ryzen 3", "Ryzen 5", "Ryzen 7"],
+    "ramType": "DDR4",
+    "expectedRamGbOptions": [4, 8, 12, 16, 20],
+    "expectedStorageGbOptions": [128, 256, 512, 1000],
+    "expectedBatteryWhMin": 35,
+    "expectedBatteryWhMax": 45,
+    "warrantyUrlTemplate": "https://pcsupport.lenovo.com/warrantyLookup?sn={SERIAL}"
+  },
+  {
+    "manufacturer": "Lenovo",
+    "modelName": "Lenovo IdeaPad 5 / IdeaPad Slim / Yoga / ThinkBook",
+    "patterns": ["IdeaPad 5", "IdeaPad Slim", "ThinkBook", "Yoga Slim", "Yoga 6", "Yoga 7"],
+    "releaseYear": 2021,
+    "expectedCpuHints": ["i5-", "i7-", "Ultra", "Ryzen 5", "Ryzen 7"],
+    "ramType": "DDR4/DDR5/LPDDR",
+    "expectedRamGbOptions": [8, 16, 24, 32],
+    "expectedStorageGbOptions": [256, 512, 1000],
+    "expectedBatteryWhMin": 45,
+    "expectedBatteryWhMax": 76,
+    "warrantyUrlTemplate": "https://pcsupport.lenovo.com/warrantyLookup?sn={SERIAL}"
+  },
+  {
+    "manufacturer": "Lenovo",
     "modelName": "Lenovo Legion 5 / LOQ / IdeaPad Gaming",
     "patterns": ["Legion 5", "Legion Slim", "LOQ", "IdeaPad Gaming"],
     "releaseYear": 2022,

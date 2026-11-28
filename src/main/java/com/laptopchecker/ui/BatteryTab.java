@@ -109,9 +109,14 @@ public final class BatteryTab extends JPanel {
             return;
         }
 
-        int healthLeft = (int) Math.max(0, Math.min(100, Math.round(100.0 - b.wearPercent())));
-        healthBar.setValue(healthLeft);
-        healthBar.setString(String.format(Locale.ROOT, "Dung lượng còn lại: %d%% (Chai %.1f%%)", healthLeft, b.wearPercent()));
+        if (b.wearPercent() >= 0.0) {
+            int healthLeft = (int) Math.max(0, Math.min(100, Math.round(100.0 - b.wearPercent())));
+            healthBar.setValue(healthLeft);
+            healthBar.setString(String.format(Locale.ROOT, "Dung lượng còn lại: %d%% (Chai %.1f%%)", healthLeft, b.wearPercent()));
+        } else {
+            healthBar.setValue(0);
+            healthBar.setString("Không xác định độ chai (thiếu Design Capacity từ mạch pin)");
+        }
 
         int chargeVal = (int) Math.max(0, Math.min(100, Math.round(b.chargePercent())));
         chargeBar.setValue(chargeVal);
@@ -120,9 +125,12 @@ public final class BatteryTab extends JPanel {
         tableModel.addRow(new Object[]{"Tên pin", b.name()});
         tableModel.addRow(new Object[]{"Nhà sản xuất / Hóa học",
                 (b.manufacturer().isBlank() ? "N/A" : b.manufacturer()) + " | " + b.chemistry()});
-        tableModel.addRow(new Object[]{"Dung lượng thiết kế (Design Capacity)", b.designCapacityMwh() + " mWh"});
-        tableModel.addRow(new Object[]{"Dung lượng sạc đầy thực tế (Full Charge)", b.fullChargeCapacityMwh() + " mWh"});
-        tableModel.addRow(new Object[]{"Độ chai pin (Wear Level)", String.format(Locale.ROOT, "%.1f%%", b.wearPercent())});
+        tableModel.addRow(new Object[]{"Dung lượng thiết kế (Design Capacity)",
+                b.designCapacityMwh() > 0 ? b.designCapacityMwh() + " mWh" : "N/A (Mạch pin / WMI trả về 0)"});
+        tableModel.addRow(new Object[]{"Dung lượng sạc đầy thực tế (Full Charge)",
+                b.fullChargeCapacityMwh() > 0 ? b.fullChargeCapacityMwh() + " mWh" : "N/A"});
+        tableModel.addRow(new Object[]{"Độ chai pin (Wear Level)",
+                b.wearPercent() >= 0.0 ? String.format(Locale.ROOT, "%.1f%%", b.wearPercent()) : "N/A (Thiếu Design Capacity)"});
         tableModel.addRow(new Object[]{"Số lần sạc (Cycle Count)",
                 b.cycleCount() >= 0 ? String.valueOf(b.cycleCount()) : "Không hỗ trợ báo cáo từ mạch pin"});
         tableModel.addRow(new Object[]{"Dung lượng hiện còn", b.remainingCapacityMwh() + " mWh"});
