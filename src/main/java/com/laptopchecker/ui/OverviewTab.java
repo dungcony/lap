@@ -219,9 +219,20 @@ public final class OverviewTab extends JPanel {
                     bat.name(), bat.fullChargeCapacityMwh(), bat.designCapacityMwh(),
                     bat.wearPercent(), bat.cycleCount() >= 0 ? bat.cycleCount() : "N/A");
         } else {
-            batText = String.format(Locale.ROOT, "%s | Thực tế %d mWh / Thiết kế: N/A (Độ chai: N/A, %s lần sạc)",
-                    bat.name(), bat.fullChargeCapacityMwh(),
-                    bat.cycleCount() >= 0 ? bat.cycleCount() : "N/A");
+            var estOpt = BatteryService.estimateWearRangeFromModel(bat, ov);
+            if (estOpt.isPresent()) {
+                var est = estOpt.get();
+                batText = String.format(Locale.ROOT,
+                        "%s | Thực tế %d mWh / Gốc model %d–%d Wh (Ước tính chai ~%.0f%%–%.0f%%, %s lần sạc)",
+                        bat.name(), bat.fullChargeCapacityMwh(),
+                        est.expectedWhMin(), est.expectedWhMax(),
+                        est.minWearPct(), est.maxWearPct(),
+                        bat.cycleCount() >= 0 ? bat.cycleCount() : "N/A");
+            } else {
+                batText = String.format(Locale.ROOT, "%s | Thực tế %d mWh / Thiết kế: N/A (Độ chai: N/A, %s lần sạc)",
+                        bat.name(), bat.fullChargeCapacityMwh(),
+                        bat.cycleCount() >= 0 ? bat.cycleCount() : "N/A");
+            }
         }
         specTableModel.addRow(new Object[]{"Pin", batText});
 

@@ -4,6 +4,7 @@ import com.laptopchecker.model.BatteryInfo;
 import com.laptopchecker.model.DiagnosticSeverity;
 import com.laptopchecker.model.StorageBenchmarkResult;
 import com.laptopchecker.model.StorageDriveInfo;
+import com.laptopchecker.model.SystemOverview;
 import com.laptopchecker.service.BatteryService;
 import com.laptopchecker.service.StorageService;
 import org.junit.jupiter.api.Test;
@@ -148,5 +149,41 @@ class StorageAndBatteryParserTest {
         assertTrue(missingDesign.wearPercent() < 0);
         assertEquals(DiagnosticSeverity.WARN, missingDesign.severity());
         assertTrue(missingDesign.verdict().contains("1049"));
+
+        String reportXml = """
+                <BatteryReport xmlns="http://schemas.microsoft.com/battery/2012">
+                  <Batteries>
+                    <Battery>
+                      <Id>L16L2PB3</Id>
+                      <Manufacturer>SMP</Manufacturer>
+                      <Chemistry>LiP</Chemistry>
+                      <DesignCapacity>35000</DesignCapacity>
+                      <FullChargeCapacity>20080</FullChargeCapacity>
+                      <CycleCount>1049</CycleCount>
+                    </Battery>
+                  </Batteries>
+                </BatteryReport>
+                """;
+        BatteryService.BatteryReportData parsedReport = BatteryService.parseBatteryReportXml(reportXml, "L16L2PB3");
+        assertNotNull(parsedReport);
+        assertEquals(35000, parsedReport.designCapacityMwh());
+        assertEquals(20080, parsedReport.fullChargeCapacityMwh());
+        assertEquals(1049, parsedReport.cycleCount());
+
+        BatteryInfo oshiFallback = new BatteryInfo(true, "L16L2PB3", "SMP", "Li-Po",
+                35000, 20080, 15000, 74.7, 42.6, 1049, 7500, "Đang sạc", DiagnosticSeverity.FAIL, "Pin chai nặng");
+        BatteryInfo merged = BatteryService.mergeMissingBatteryFields(missingDesign, oshiFallback);
+        assertEquals(35000, merged.designCapacityMwh());
+        assertEquals(29980, merged.fullChargeCapacityMwh());
+        assertEquals(14.3, merged.wearPercent(), 0.2);
+
+        SystemOverview ideapad = new SystemOverview(SystemOverview.DeviceType.LAPTOP,
+                "LENOVO", "81WE", "LENOVO_MT_81WE_BU_idea_FM_IdeaPad 3 15IIL05", "PF27MFHP",
+                "", "", "", "", "", "", 0L, true);
+        var est = BatteryService.estimateWearRangeFromModel(missingDesign, ideapad);
+        assertTrue(est.isPresent());
+        assertEquals(35, est.get().expectedWhMin());
+        assertEquals(45, est.get().expectedWhMax());
+        assertTrue(est.get().minWearPct() >= 14.0 && est.get().maxWearPct() <= 35.0);
     }
 }

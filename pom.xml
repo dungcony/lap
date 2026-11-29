@@ -6,7 +6,7 @@
 
     <groupId>com.laptopchecker</groupId>
     <artifactId>laptop-checker</artifactId>
-    <version>1.0.3</version>
+    <version>1.0.4</version>
     <packaging>jar</packaging>
 
     <name>Laptop &amp; PC Checker</name>

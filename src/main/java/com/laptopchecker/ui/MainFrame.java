@@ -118,6 +118,7 @@ public final class MainFrame extends JFrame {
             adminBadgeLabel.setForeground(new Color(245, 185, 66));
         }
 
+        batteryTab.updateCachedOverview(ov);
         stressTab.updateCachedSystemBundle(bundle);
         paperworkTab.updateCachedOverview(ov);
         driverTab.updateCachedOverview(ov);

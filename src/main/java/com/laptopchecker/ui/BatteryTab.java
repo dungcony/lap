@@ -1,7 +1,11 @@
 package com.laptopchecker.ui;
 
 import com.laptopchecker.model.BatteryInfo;
+import com.laptopchecker.model.DiagnosticSeverity;
+import com.laptopchecker.model.SystemOverview;
 import com.laptopchecker.service.BatteryService;
+import oshi.SystemInfo;
+import oshi.hardware.ComputerSystem;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -20,6 +24,7 @@ import java.util.Locale;
 
 public final class BatteryTab extends JPanel {
     private final BatteryService batteryService = new BatteryService();
+    private volatile SystemOverview cachedOverview;
 
     private final JButton checkButton = new JButton("Kiểm tra Pin");
     private final JLabel statusLabel = new JLabel("Nhấn nút để đọc thông số pin (dung lượng thiết kế, dung lượng thực, số lần sạc).");
@@ -70,13 +75,32 @@ public final class BatteryTab extends JPanel {
         add(center, BorderLayout.CENTER);
     }
 
+    public void updateCachedOverview(SystemOverview overview) {
+        this.cachedOverview = overview;
+    }
+
     public void runBatteryCheck() {
         checkButton.setEnabled(false);
-        statusLabel.setText("Đang đọc dữ liệu pin từ WMI / Battery API...");
+        statusLabel.setText("Đang đọc dữ liệu pin từ WMI / OSHI / BatteryReport...");
 
         new SwingWorker<BatteryInfo, Void>() {
+            private SystemOverview resolvedOverview;
+
             @Override
             protected BatteryInfo doInBackground() {
+                resolvedOverview = cachedOverview;
+                if (resolvedOverview == null) {
+                    try {
+                        ComputerSystem cs = new SystemInfo().getHardware().getComputerSystem();
+                        resolvedOverview = new SystemOverview(
+                                SystemOverview.DeviceType.LAPTOP,
+                                cs.getManufacturer() != null ? cs.getManufacturer().trim() : "",
+                                cs.getModel() != null ? cs.getModel().trim() : "",
+                                "", "", "", "", "", "", "", "", 0L, false
+                        );
+                    } catch (Exception ignored) {
+                    }
+                }
                 return batteryService.inspectBattery();
             }
 
@@ -85,7 +109,7 @@ public final class BatteryTab extends JPanel {
                 checkButton.setEnabled(true);
                 try {
                     BatteryInfo info = get();
-                    renderBattery(info);
+                    renderBattery(info, resolvedOverview);
                     statusLabel.setText("Đã cập nhật thông tin pin.");
                 } catch (Exception ex) {
                     statusLabel.setText("Lỗi kiểm tra pin: " + ex.getMessage());
@@ -94,10 +118,24 @@ public final class BatteryTab extends JPanel {
         }.execute();
     }
 
-    private void renderBattery(BatteryInfo b) {
+    private void renderBattery(BatteryInfo b, SystemOverview ov) {
         tableModel.setRowCount(0);
-        verdictLabel.setText("[" + b.severity().labelVi() + "] " + b.verdict());
-        verdictLabel.setForeground(UiTheme.colorForSeverity(b.severity()));
+        var estOpt = (b.present() && b.wearPercent() < 0.0)
+                ? BatteryService.estimateWearRangeFromModel(b, ov)
+                : java.util.Optional.<BatteryService.EstimatedWearRange>empty();
+
+        String headline = b.verdict();
+        DiagnosticSeverity headlineSeverity = b.severity();
+        if (estOpt.isPresent()) {
+            var est = estOpt.get();
+            headlineSeverity = est.minWearPct() >= 40.0 ? DiagnosticSeverity.FAIL
+                    : (est.maxWearPct() >= 20.0 ? DiagnosticSeverity.WARN : b.severity());
+            headline = String.format(Locale.ROOT,
+                    "Mạch pin không báo Design Capacity — ước tính chai ~%.0f%%–%.0f%% theo pin gốc %s (%d–%d Wh).",
+                    est.minWearPct(), est.maxWearPct(), est.modelName(), est.expectedWhMin(), est.expectedWhMax());
+        }
+        verdictLabel.setText("[" + headlineSeverity.labelVi() + "] " + headline);
+        verdictLabel.setForeground(UiTheme.colorForSeverity(headlineSeverity));
 
         if (!b.present()) {
             healthBar.setValue(0);
@@ -113,9 +151,17 @@ public final class BatteryTab extends JPanel {
             int healthLeft = (int) Math.max(0, Math.min(100, Math.round(100.0 - b.wearPercent())));
             healthBar.setValue(healthLeft);
             healthBar.setString(String.format(Locale.ROOT, "Dung lượng còn lại: %d%% (Chai %.1f%%)", healthLeft, b.wearPercent()));
+        } else if (estOpt.isPresent()) {
+            var est = estOpt.get();
+            double avgWear = (est.minWearPct() + est.maxWearPct()) / 2.0;
+            int estLeft = (int) Math.max(0, Math.min(100, Math.round(100.0 - avgWear)));
+            healthBar.setValue(estLeft);
+            healthBar.setString(String.format(Locale.ROOT,
+                    "Ước tính còn ~%d%% (Chai ~%.0f%%–%.0f%% theo pin gốc %d–%d Wh)",
+                    estLeft, est.minWearPct(), est.maxWearPct(), est.expectedWhMin(), est.expectedWhMax()));
         } else {
             healthBar.setValue(0);
-            healthBar.setString("Không xác định độ chai (thiếu Design Capacity từ mạch pin)");
+            healthBar.setString("Không xác định độ chai (mạch pin không báo Design Capacity)");
         }
 
         int chargeVal = (int) Math.max(0, Math.min(100, Math.round(b.chargePercent())));
@@ -126,11 +172,21 @@ public final class BatteryTab extends JPanel {
         tableModel.addRow(new Object[]{"Nhà sản xuất / Hóa học",
                 (b.manufacturer().isBlank() ? "N/A" : b.manufacturer()) + " | " + b.chemistry()});
         tableModel.addRow(new Object[]{"Dung lượng thiết kế (Design Capacity)",
-                b.designCapacityMwh() > 0 ? b.designCapacityMwh() + " mWh" : "N/A (Mạch pin / WMI trả về 0)"});
+                b.designCapacityMwh() > 0 ? b.designCapacityMwh() + " mWh" : "N/A (Mạch pin / WMI / BatteryReport trả về 0)"});
         tableModel.addRow(new Object[]{"Dung lượng sạc đầy thực tế (Full Charge)",
                 b.fullChargeCapacityMwh() > 0 ? b.fullChargeCapacityMwh() + " mWh" : "N/A"});
-        tableModel.addRow(new Object[]{"Độ chai pin (Wear Level)",
-                b.wearPercent() >= 0.0 ? String.format(Locale.ROOT, "%.1f%%", b.wearPercent()) : "N/A (Thiếu Design Capacity)"});
+        if (b.wearPercent() >= 0.0) {
+            tableModel.addRow(new Object[]{"Độ chai pin (Wear Level)", String.format(Locale.ROOT, "%.1f%%", b.wearPercent())});
+        } else if (estOpt.isPresent()) {
+            var est = estOpt.get();
+            tableModel.addRow(new Object[]{"Pin gốc tham chiếu theo model",
+                    String.format(Locale.ROOT, "%d–%d Wh (%s)", est.expectedWhMin(), est.expectedWhMax(), est.modelName())});
+            tableModel.addRow(new Object[]{"Độ chai ước tính (theo pin gốc)",
+                    String.format(Locale.ROOT, "~%.1f%% – %.1f%% (Mạch pin không báo Design Capacity)", est.minWearPct(), est.maxWearPct())});
+        } else {
+            tableModel.addRow(new Object[]{"Độ chai pin (Wear Level)",
+                    "N/A (Mạch pin thay thế/lô không báo Design Capacity — cần test thời lượng xả pin thực tế)"});
+        }
         tableModel.addRow(new Object[]{"Số lần sạc (Cycle Count)",
                 b.cycleCount() >= 0 ? String.valueOf(b.cycleCount()) : "Không hỗ trợ báo cáo từ mạch pin"});
         tableModel.addRow(new Object[]{"Dung lượng hiện còn", b.remainingCapacityMwh() + " mWh"});

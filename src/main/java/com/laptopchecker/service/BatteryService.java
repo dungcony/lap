@@ -2,36 +2,101 @@ package com.laptopchecker.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laptopchecker.db.SpecDatabase;
 import com.laptopchecker.model.BatteryInfo;
 import com.laptopchecker.model.DiagnosticSeverity;
+import com.laptopchecker.model.SystemOverview;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
 import oshi.SystemInfo;
 import oshi.hardware.PowerSource;
 
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 public final class BatteryService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    public record BatteryReportData(
+            String id,
+            String manufacturer,
+            String chemistry,
+            int designCapacityMwh,
+            int fullChargeCapacityMwh,
+            int cycleCount
+    ) {
+    }
+
+    public record EstimatedWearRange(
+            String modelName,
+            int expectedWhMin,
+            int expectedWhMax,
+            double minWearPct,
+            double maxWearPct
+    ) {
+    }
+
     public BatteryInfo inspectBattery() {
+        BatteryInfo info = null;
         if (ToolLocator.isWindows()) {
-            BatteryInfo wmiInfo = queryWindowsBattery();
-            if (wmiInfo != null) {
-                return wmiInfo;
+            info = queryWindowsBattery();
+        }
+
+        if (info == null) {
+            info = readOshiBattery();
+        } else if (info.present() && needsCapacityFallback(info)) {
+            BatteryInfo oshiInfo = readOshiBattery();
+            if (oshiInfo != null && oshiInfo.present()) {
+                info = mergeMissingBatteryFields(info, oshiInfo);
             }
         }
 
-        List<PowerSource> sources = new SystemInfo().getHardware().getPowerSources();
-        if (sources.isEmpty()) {
+        if (info == null) {
             return noBattery();
         }
+
+        if (ToolLocator.isWindows() && info.present() && needsCapacityFallback(info)) {
+            BatteryReportData report = queryPowercfgBatteryReport(info.name());
+            if (report != null) {
+                info = mergeReportData(info, report);
+            }
+        }
+        return info;
+    }
+
+    private static boolean needsCapacityFallback(BatteryInfo info) {
+        return info.designCapacityMwh() <= 0 || info.fullChargeCapacityMwh() <= 0 || info.cycleCount() < 0;
+    }
+
+    private BatteryInfo readOshiBattery() {
+        List<PowerSource> sources = new SystemInfo().getHardware().getPowerSources();
+        if (sources.isEmpty()) {
+            return null;
+        }
         PowerSource ps = sources.get(0);
-        int design = ps.getDesignCapacity();
-        int full = ps.getMaxCapacity();
-        int current = ps.getCurrentCapacity();
-        int cycles = ps.getCycleCount();
+        for (PowerSource candidate : sources) {
+            if (candidate.getDesignCapacity() > 0 || candidate.getMaxCapacity() > 0) {
+                ps = candidate;
+                break;
+            }
+        }
+
         int voltageMv = ps.getVoltage() > 0 ? (int) Math.round(ps.getVoltage() * 1000.0) : 0;
+        int design = toMwh(ps.getDesignCapacity(), ps.getCapacityUnits(), ps.getVoltage());
+        int full = toMwh(ps.getMaxCapacity(), ps.getCapacityUnits(), ps.getVoltage());
+        int current = toMwh(ps.getCurrentCapacity(), ps.getCapacityUnits(), ps.getVoltage());
+        int cycles = ps.getCycleCount();
         double chargePct = ps.getRemainingCapacityPercent() * 100.0;
         String state = ps.isCharging() ? "Đang sạc" : (ps.isDischarging() ? "Đang dùng pin" : "Đã cắm nguồn");
 
@@ -49,13 +114,175 @@ public final class BatteryService {
         );
     }
 
+    private static int toMwh(int rawValue, PowerSource.CapacityUnits units, double voltageVolts) {
+        if (rawValue <= 0 || units == PowerSource.CapacityUnits.RELATIVE) {
+            return 0;
+        }
+        if (units == PowerSource.CapacityUnits.MAH) {
+            return voltageVolts > 0 ? (int) Math.round(rawValue * voltageVolts) : 0;
+        }
+        return rawValue;
+    }
+
+    public static BatteryInfo mergeMissingBatteryFields(BatteryInfo primary, BatteryInfo fallback) {
+        if (primary == null) {
+            return fallback;
+        }
+        if (fallback == null || !fallback.present()) {
+            return primary;
+        }
+        int design = primary.designCapacityMwh() > 0 ? primary.designCapacityMwh() : fallback.designCapacityMwh();
+        int full = primary.fullChargeCapacityMwh() > 0 ? primary.fullChargeCapacityMwh() : fallback.fullChargeCapacityMwh();
+        int remaining = primary.remainingCapacityMwh() > 0 ? primary.remainingCapacityMwh() : fallback.remainingCapacityMwh();
+        int cycles = primary.cycleCount() >= 0 ? primary.cycleCount() : fallback.cycleCount();
+        int voltage = primary.voltageMv() > 0 ? primary.voltageMv() : fallback.voltageMv();
+        String name = !primary.name().isBlank() ? primary.name() : fallback.name();
+        String mfg = !primary.manufacturer().isBlank() ? primary.manufacturer() : fallback.manufacturer();
+        String chem = !primary.chemistry().isBlank() ? primary.chemistry() : fallback.chemistry();
+        double chargePct = primary.chargePercent() > 0 ? primary.chargePercent() : fallback.chargePercent();
+        String state = !"Không rõ".equals(primary.powerState()) ? primary.powerState() : fallback.powerState();
+
+        return buildEvaluatedBattery(name, mfg, chem, design, full, remaining, chargePct, cycles, voltage, state);
+    }
+
+    private static BatteryInfo mergeReportData(BatteryInfo info, BatteryReportData report) {
+        int design = info.designCapacityMwh() > 0 ? info.designCapacityMwh() : report.designCapacityMwh();
+        int full = info.fullChargeCapacityMwh() > 0 ? info.fullChargeCapacityMwh() : report.fullChargeCapacityMwh();
+        int cycles = info.cycleCount() >= 0 ? info.cycleCount() : report.cycleCount();
+        String mfg = !info.manufacturer().isBlank() ? info.manufacturer() : report.manufacturer();
+        String chem = !info.chemistry().isBlank() ? info.chemistry() : mapChemistry(report.chemistry());
+
+        return buildEvaluatedBattery(
+                info.name(), mfg, chem, design, full,
+                info.remainingCapacityMwh(), info.chargePercent(), cycles, info.voltageMv(), info.powerState());
+    }
+
+    private BatteryReportData queryPowercfgBatteryReport(String preferredName) {
+        Path tmpFile = null;
+        try {
+            tmpFile = Files.createTempFile("lchk_bat_", ".xml");
+            ProcessRunner.CommandResult res = ProcessRunner.run(
+                    List.of("powercfg", "/batteryreport", "/xml", "/output", tmpFile.toAbsolutePath().toString()),
+                    Duration.ofSeconds(10)
+            );
+            if (!res.isSuccess() || !Files.exists(tmpFile)) {
+                return null;
+            }
+            String xml = Files.readString(tmpFile, StandardCharsets.UTF_8);
+            return parseBatteryReportXml(xml, preferredName);
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (tmpFile != null) {
+                try {
+                    Files.deleteIfExists(tmpFile);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    public static BatteryReportData parseBatteryReportXml(String xml, String preferredName) {
+        if (xml == null || xml.isBlank()) {
+            return null;
+        }
+        try {
+            DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+            dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            dbf.setNamespaceAware(false);
+            Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+            NodeList nodes = doc.getElementsByTagName("Battery");
+            BatteryReportData best = null;
+            String preferredLower = preferredName == null ? "" : preferredName.trim().toLowerCase(Locale.ROOT);
+            for (int i = 0; i < nodes.getLength(); i++) {
+                if (!(nodes.item(i) instanceof Element el)) {
+                    continue;
+                }
+                String id = xmlTag(el, "Id");
+                String mfg = xmlTag(el, "Manufacturer");
+                String chem = xmlTag(el, "Chemistry");
+                int design = parseIntSafe(xmlTag(el, "DesignCapacity"), 0);
+                int full = parseIntSafe(xmlTag(el, "FullChargeCapacity"), 0);
+                int cycles = parseIntSafe(xmlTag(el, "CycleCount"), -1);
+                BatteryReportData candidate = new BatteryReportData(id, mfg, chem, design, full, cycles);
+
+                if (best == null) {
+                    best = candidate;
+                } else {
+                    boolean matchesName = !preferredLower.isBlank() && id.toLowerCase(Locale.ROOT).contains(preferredLower);
+                    boolean betterData = candidate.designCapacityMwh() > 0 && best.designCapacityMwh() <= 0;
+                    if (matchesName || betterData) {
+                        best = candidate;
+                    }
+                }
+            }
+            return best;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    public static Optional<EstimatedWearRange> estimateWearRangeFromModel(BatteryInfo battery, SystemOverview overview) {
+        if (battery == null || !battery.present() || battery.fullChargeCapacityMwh() <= 0 || overview == null) {
+            return Optional.empty();
+        }
+        Optional<SpecDatabase.LaptopSpecEntry> matchOpt = SpecDatabase.getInstance()
+                .findLaptopSpec(overview.manufacturer(), overview.model(), overview.sku());
+        if (matchOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        SpecDatabase.LaptopSpecEntry spec = matchOpt.get();
+        int minWh = spec.expectedBatteryWhMin();
+        int maxWh = spec.expectedBatteryWhMax();
+        if (minWh <= 0 || maxWh < minWh) {
+            return Optional.empty();
+        }
+        double fullWh = battery.fullChargeCapacityMwh() / 1000.0;
+        double minWear = clampPct((1.0 - (fullWh / minWh)) * 100.0);
+        double maxWear = clampPct((1.0 - (fullWh / maxWh)) * 100.0);
+        return Optional.of(new EstimatedWearRange(
+                spec.modelName(), minWh, maxWh, Math.min(minWear, maxWear), Math.max(minWear, maxWear)));
+    }
+
+    private static double clampPct(double val) {
+        double clamped = Math.max(0.0, Math.min(100.0, val));
+        return Math.round(clamped * 10.0) / 10.0;
+    }
+
+    private static String xmlTag(Element parent, String tag) {
+        NodeList list = parent.getElementsByTagName(tag);
+        if (list.getLength() == 0 || list.item(0) == null) {
+            return "";
+        }
+        return safe(list.item(0).getTextContent());
+    }
+
+    private static int parseIntSafe(String text, int fallback) {
+        if (text == null || text.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(text.replaceAll("[^0-9-]", ""));
+        } catch (NumberFormatException ex) {
+            return fallback;
+        }
+    }
+
     private BatteryInfo queryWindowsBattery() {
         String ps = """
                 $bat = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
                 if (-not $bat) { '{"present":false}'; exit 0 }
-                $static = Get-CimInstance -Namespace root\\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1
-                $full = Get-CimInstance -Namespace root\\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1
-                $cyc = Get-CimInstance -Namespace root\\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Select-Object -First 1
+                $staticList = @(Get-CimInstance -Namespace root\\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue)
+                $static = $staticList | Where-Object { $_.DesignedCapacity -gt 0 } | Select-Object -First 1
+                if (-not $static) { $static = $staticList | Select-Object -First 1 }
+                $fullList = @(Get-CimInstance -Namespace root\\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue)
+                $full = $fullList | Where-Object { $_.FullChargedCapacity -gt 0 } | Select-Object -First 1
+                if (-not $full) { $full = $fullList | Select-Object -First 1 }
+                $cycList = @(Get-CimInstance -Namespace root\\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue)
+                $cyc = $cycList | Where-Object { $_.CycleCount -gt 0 } | Select-Object -First 1
+                if (-not $cyc) { $cyc = $cycList | Select-Object -First 1 }
                 $status = Get-CimInstance -Namespace root\\wmi -ClassName BatteryStatus -ErrorAction SilentlyContinue | Select-Object -First 1
                 [PSCustomObject]@{
                   present = $true

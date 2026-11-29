@@ -93,6 +93,18 @@ class HardwareAnalysisServiceTest {
         assertTrue(findings.stream().anyMatch(f -> f.title().contains("thấp hơn xung định mức")));
         assertTrue(findings.stream().anyMatch(f -> f.title().contains("Khớp dòng máy")));
         assertTrue(findings.stream().anyMatch(f -> f.title().contains("Pin thiết kế")));
+
+        SystemOverview ideapad = new SystemOverview(
+                SystemOverview.DeviceType.LAPTOP,
+                "LENOVO", "81WE", "LENOVO_MT_81WE_BU_idea_FM_IdeaPad 3 15IIL05", "PF27MFHP",
+                "", "", "", "", "Windows 11", "26200", 500, true
+        );
+        BatteryInfo missingDesignBat = new BatteryInfo(true, "L16L2PB3", "", "Li-Ion",
+                0, 20080, 15000, 75.0, -1.0, 1049, 7500, "AC", DiagnosticSeverity.WARN, "No design");
+        List<Finding> estFindings = service.analyzeSystemCompatibilityAndBaseline(
+                ideapad, cpu, rams, List.of(), List.of(), missingDesignBat);
+        assertTrue(estFindings.stream().anyMatch(f -> f.severity() == DiagnosticSeverity.FAIL
+                && f.title().contains("ước tính chai")));
     }
 
     @Test

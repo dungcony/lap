@@ -325,6 +325,36 @@ public final class HardwareAnalysisService {
                         "Có khả năng máy đã thay pin lô hoặc pin khác dung lượng gốc."
                 ));
             }
+        } else if (battery != null && battery.present() && battery.fullChargeCapacityMwh() > 0) {
+            Optional<BatteryService.EstimatedWearRange> estOpt =
+                    BatteryService.estimateWearRangeFromModel(battery, overview);
+            if (estOpt.isPresent()) {
+                BatteryService.EstimatedWearRange est = estOpt.get();
+                double fullWh = battery.fullChargeCapacityMwh() / 1000.0;
+                String cyclesStr = battery.cycleCount() >= 0 ? String.valueOf(battery.cycleCount()) : "chưa rõ";
+                if (est.maxWearPct() >= 20.0) {
+                    DiagnosticSeverity sev = est.minWearPct() >= 40.0 ? DiagnosticSeverity.FAIL : DiagnosticSeverity.WARN;
+                    findings.add(new Finding(
+                            sev,
+                            "Ước tính Pin Laptop",
+                            String.format(Locale.ROOT,
+                                    "Mạch pin không báo Design Capacity — ước tính chai ~%.0f%%–%.0f%%",
+                                    est.minWearPct(), est.maxWearPct()),
+                            String.format(Locale.ROOT,
+                                    "Dung lượng thực tế %.1f Wh so với pin gốc %s (%d–%d Wh), đã sạc %s lần. Thường gặp khi thay pin lô/OEM thiếu EEPROM hoặc mạch pin bị lỗi.",
+                                    fullWh, est.modelName(), est.expectedWhMin(), est.expectedWhMax(), cyclesStr)
+                    ));
+                } else {
+                    findings.add(new Finding(
+                            DiagnosticSeverity.INFO,
+                            "Ước tính Pin Laptop",
+                            String.format(Locale.ROOT,
+                                    "Mạch pin không báo Design Capacity (dung lượng thực %.1f Wh tương đương pin gốc %d–%d Wh)",
+                                    fullWh, est.expectedWhMin(), est.expectedWhMax()),
+                            String.format("Pin vẫn giữ mức dung lượng khá so với pin gốc %s; vẫn nên test rút sạc kiểm tra độ sụt %% thực tế.", est.modelName())
+                    ));
+                }
+            }
         }
 
         if (ramModules != null && !ramModules.isEmpty() && spec.ramType() != null) {
